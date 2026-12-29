@@ -1,0 +1,1361 @@
+-- Nguyên Hub | Break In 2 (Full Tổng Hợp 3 Ngăn + Fix Hồi Máu Khóa Xung Đột)
+-- Pure Luau ScreenGui (No External UI Lib / No Intro / Delta Mobile Safe / 200-Local Safe)
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local SoundService = game:GetService("SoundService")
+local TeleportService = game:GetService("TeleportService")
+local GuiService = game:GetService("GuiService")
+local HttpService = game:GetService("HttpService")
+local CoreGui = game:GetService("CoreGui")
+local VirtualUser = nil
+pcall(function() VirtualUser = game:GetService("VirtualUser") end)
+
+local LocalPlayer = Players.LocalPlayer
+local GUI_NAME = "NguyenHub_BreakIn2"
+local REQUIRED_KEY = "nguyenhub"
+local KEY_WHITELIST = {
+    ["nguyenhub81"] = true,
+    ["bidangiuhong"] = true,
+}
+
+-- Don dep ban cu neu dang chay
+pcall(function()
+    local old = CoreGui:FindFirstChild(GUI_NAME)
+    if old then old:Destroy() end
+end)
+pcall(function()
+    local pg = LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local old = pg and pg:FindFirstChild(GUI_NAME)
+    if old then old:Destroy() end
+end)
+
+-- ===================== HELPERS =====================
+local function createInstance(className, props, parent)
+    local inst = Instance.new(className)
+    if props then
+        for k, v in pairs(props) do
+            if not (className == "TextBox" and k == "TextTruncate") then
+                pcall(function() inst[k] = v end)
+            end
+        end
+    end
+    if parent then pcall(function() inst.Parent = parent end) end
+    return inst
+end
+
+local function toLowerVN(s)
+    return string.lower(tostring(s or ""))
+end
+
+local function getGuiParent()
+    local ok, parent = pcall(function()
+        local g = gethui and gethui()
+        if g then return g end
+        return CoreGui
+    end)
+    if ok and parent then return parent end
+    return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+-- ===================== STATE & CONFIG =====================
+local State = {
+    alive = true,
+    brandName = "Nguyên Hub",
+    authorText = "by Nguyên",
+    logoStyle = "crown_n",
+    layoutMode = "horizontal",
+    glassMode = "standard",
+    accent = Color3.fromRGB(245, 198, 65),
+    bgBase = Color3.fromRGB(17, 21, 30),
+    activeTab = "func",
+
+    -- Ngan 1: Chuc Nang
+    killAura = false,
+    killAuraAllMap = false,
+    killAuraRange = 45,
+    autoDropTrash = false,
+    isEquippingAll = false,
+
+    -- Ngan 2: Nang Cao
+    mobEsp = false,
+    showAuraCircle = false,
+    savedCFrame = nil,
+    autoHeal25 = false,
+    autoGoldenApple = false,
+
+    -- Ngan 3: Ho Tro (13 muc)
+    antiAfk = true,
+    antiAfkCount = 0,
+    afkSeconds = 0,
+    blackScreen = false,
+    antiRobux = true,
+    autoHop = false,
+    autoRejoin = false,
+    muteBgm = false,
+    fpsBoost = false,
+    autoExecCode = "",
+    showPerfHud = false,
+    customW = nil,
+    customH = nil,
+    lastPillTouch = os.clock(),
+}
+
+local UI = {}
+local Conns, LoopTweens, bgmConns = {}, {}, {}
+local OriginalVolumes = setmetatable({}, { __mode = "k" })
+local ThemeListeners, BrandListeners, LogoListeners, SearchableCards = {}, {}, {}, {}
+
+local function trackConn(c) if c then table.insert(Conns, c) end return c end
+local function trackTween(tw) if tw then table.insert(LoopTweens, tw) end return tw end
+
+local CONFIG_DIR = "NguyenHub_Configs"
+local CONFIG_PATH = CONFIG_DIR .. "/" .. GUI_NAME .. "_" .. tostring(game.PlaceId) .. ".json"
+local KEY_CACHE_PATH = CONFIG_DIR .. "/key_ok.txt"
+local saveToken = 0
+
+local function scheduleSave()
+    saveToken += 1
+    local t = saveToken
+    task.delay(0.8, function()
+        if State.alive and t == saveToken then
+            pcall(function()
+                if isfolder and not isfolder(CONFIG_DIR) and makefolder then makefolder(CONFIG_DIR) end
+                if not writefile then return end
+                writefile(CONFIG_PATH, HttpService:JSONEncode({
+                    brandName = State.brandName,
+                    logoStyle = State.logoStyle,
+                    layoutMode = State.layoutMode,
+                    glassMode = State.glassMode,
+                    accent = { State.accent.R, State.accent.G, State.accent.B },
+                    bgBase = { State.bgBase.R, State.bgBase.G, State.bgBase.B },
+                    killAuraRange = State.killAuraRange,
+                    antiAfk = State.antiAfk,
+                    antiRobux = State.antiRobux,
+                    autoRejoin = State.autoRejoin,
+                    showPerfHud = State.showPerfHud,
+                    autoExecCode = State.autoExecCode,
+                    customW = State.customW,
+                    customH = State.customH,
+                }))
+            end)
+        end
+    end)
+end
+
+pcall(function()
+    if not (readfile and isfile and isfile(CONFIG_PATH)) then return end
+    local d = HttpService:JSONDecode(readfile(CONFIG_PATH))
+    if type(d) ~= "table" then return end
+    if type(d.brandName) == "string" then State.brandName = d.brandName end
+    if type(d.logoStyle) == "string" then State.logoStyle = d.logoStyle end
+    if type(d.layoutMode) == "string" then State.layoutMode = d.layoutMode end
+    if type(d.glassMode) == "string" then State.glassMode = d.glassMode end
+    if type(d.accent) == "table" and #d.accent == 3 then State.accent = Color3.new(d.accent[1], d.accent[2], d.accent[3]) end
+    if type(d.bgBase) == "table" and #d.bgBase == 3 then State.bgBase = Color3.new(d.bgBase[1], d.bgBase[2], d.bgBase[3]) end
+    if type(d.killAuraRange) == "number" then State.killAuraRange = math.clamp(math.floor(d.killAuraRange + 0.5), 10, 65) end
+    if type(d.antiAfk) == "boolean" then State.antiAfk = d.antiAfk end
+    if type(d.antiRobux) == "boolean" then State.antiRobux = d.antiRobux end
+    if type(d.autoRejoin) == "boolean" then State.autoRejoin = d.autoRejoin end
+    if type(d.showPerfHud) == "boolean" then State.showPerfHud = d.showPerfHud end
+    if type(d.autoExecCode) == "string" then State.autoExecCode = d.autoExecCode end
+    State.customW = d.customW
+    State.customH = d.customH
+end)
+
+local C = {
+    white = Color3.new(1, 1, 1),
+    textMain = Color3.fromRGB(236, 240, 248),
+    textDim = Color3.fromRGB(142, 152, 174),
+    border = Color3.fromRGB(160, 178, 214),
+    on = Color3.fromRGB(72, 214, 156),
+    off = Color3.fromRGB(224, 98, 106),
+    dark = Color3.fromRGB(9, 11, 16),
+}
+local function getAccentSoft() return State.accent:Lerp(C.white, 0.32) end
+local function getBgSidebar() return State.bgBase:Lerp(C.dark, 0.28) end
+local function getBgCard() return State.bgBase:Lerp(C.white, 0.055) end
+local function getBgInput() return State.bgBase:Lerp(C.dark, 0.38) end
+local function getGlassTrans() return State.glassMode == "clear" and 0.22 or 0.08 end
+local function getViewport() local cam = workspace.CurrentCamera return cam and cam.ViewportSize or Vector2.new(840, 420) end
+
+local ScreenGui = createInstance("ScreenGui", {
+    Name = GUI_NAME,
+    ResetOnSpawn = false,
+    IgnoreGuiInset = true,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+}, getGuiParent())
+
+-- ===================== ICON, GLOW & TOAST =====================
+local function createCrownIcon(parent, size, zBase)
+    local holder = createInstance("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0, size, 0, math.floor(size * 0.72)), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), ZIndex = zBase, Active = false }, parent)
+    local glow = createInstance("Frame", { BackgroundColor3 = State.accent, BackgroundTransparency = 0.78, BorderSizePixel = 0, Size = UDim2.new(1, 4, 1, 4), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), ZIndex = zBase, Active = false }, holder)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, glow)
+    local base = createInstance("Frame", { BackgroundColor3 = State.accent, BorderSizePixel = 0, Size = UDim2.new(0.82, 0, 0.24, 0), AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 0.96, 0), ZIndex = zBase + 1, Active = false }, holder)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 2) }, base)
+    local peaks, gems = {}, {}
+    for _, p in ipairs({ { x = 0.22, y = 0.62, s = 0.30 }, { x = 0.50, y = 0.50, s = 0.39 }, { x = 0.78, y = 0.62, s = 0.30 } }) do
+        local pk = createInstance("Frame", { BackgroundColor3 = State.accent, BorderSizePixel = 0, Size = UDim2.new(p.s, 0, p.s * 1.15, 0), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(p.x, 0, p.y, 0), Rotation = 45, ZIndex = zBase + 1, Active = false }, holder)
+        table.insert(peaks, pk)
+        local gm = createInstance("Frame", { BackgroundColor3 = getAccentSoft(), BorderSizePixel = 0, Size = UDim2.new(0, math.max(2, math.floor(size * 0.14)), 0, math.max(2, math.floor(size * 0.14))), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(p.x, 0, p.y - p.s * 0.68, 0), ZIndex = zBase + 2, Active = false }, holder)
+        createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, gm)
+        table.insert(gems, gm)
+    end
+    table.insert(ThemeListeners, function()
+        glow.BackgroundColor3 = State.accent; base.BackgroundColor3 = State.accent
+        for _, pk in ipairs(peaks) do pk.BackgroundColor3 = State.accent end
+        for _, gm in ipairs(gems) do gm.BackgroundColor3 = getAccentSoft() end
+    end)
+    return holder
+end
+
+local function createLogoBadge(parent, diameter, zBase)
+    local ring = createInstance("Frame", { Size = UDim2.new(0, diameter, 0, diameter), BackgroundColor3 = C.dark:Lerp(State.bgBase, 0.45), BorderSizePixel = 0, ZIndex = zBase, Active = false }, parent)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, ring)
+    local halo = createInstance("Frame", { Size = UDim2.new(1, 6, 1, 6), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundColor3 = State.accent, BackgroundTransparency = 0.82, BorderSizePixel = 0, ZIndex = zBase - 1, Active = false }, ring)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, halo)
+    local stroke = createInstance("UIStroke", { Color = State.accent, Thickness = 1.4, Transparency = 0.12 }, ring)
+
+    local crownNWrap = createInstance("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, ZIndex = zBase + 1, Active = false }, ring)
+    local miniCrownWrap = createInstance("Frame", { Size = UDim2.new(0, math.floor(diameter * 0.56), 0, math.floor(diameter * 0.40)), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.08, 0), BackgroundTransparency = 1, ZIndex = zBase + 1, Active = false }, crownNWrap)
+    createCrownIcon(miniCrownWrap, math.floor(diameter * 0.50), zBase + 1)
+    local letterN = createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0.62, 0), Position = UDim2.new(0, 0, 0.34, 0), Font = Enum.Font.GothamBlack, Text = "N", TextColor3 = Color3.fromRGB(255, 249, 228), TextSize = math.max(11, math.floor(diameter * 0.50)), TextStrokeColor3 = State.accent, TextStrokeTransparency = 0.35, ZIndex = zBase + 2, Active = false }, crownNWrap)
+
+    local crownOnlyWrap = createInstance("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Visible = false, ZIndex = zBase + 1, Active = false }, ring)
+    createCrownIcon(crownOnlyWrap, math.floor(diameter * 0.66), zBase + 1)
+
+    local imgRM = createInstance("ImageLabel", { Size = UDim2.new(0.84, 0, 0.84, 0), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit, Image = "rbxthumb://type=Asset&id=316144210&w=420&h=420", Visible = false, ZIndex = zBase + 1, Active = false }, ring)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, imgRM)
+
+    local function syncLogo()
+        crownNWrap.Visible = (State.logoStyle == "crown_n")
+        crownOnlyWrap.Visible = (State.logoStyle == "crown")
+        imgRM.Visible = (State.logoStyle == "realmadrid")
+    end
+    syncLogo()
+    table.insert(LogoListeners, syncLogo)
+    table.insert(ThemeListeners, function()
+        ring.BackgroundColor3 = C.dark:Lerp(State.bgBase, 0.45); halo.BackgroundColor3 = State.accent; stroke.Color = State.accent; letterN.TextStrokeColor3 = State.accent
+    end)
+    return ring
+end
+
+local function createLuxuryGlowLabel(parent, text, fontSize, width, height, zBase)
+    local container = createInstance("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0, width, 0, height), ZIndex = zBase, Active = false }, parent)
+    local glowWide = createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 2, 1, 2), Position = UDim2.new(0, -1, 0, -1), Font = Enum.Font.GothamBlack, Text = text, TextSize = fontSize, TextColor3 = State.accent, TextTransparency = 0.60, TextStrokeColor3 = State.accent, TextStrokeTransparency = 0.50, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = zBase, Active = false }, container)
+    local glowTight = createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, 0), Font = Enum.Font.GothamBlack, Text = text, TextSize = fontSize, TextColor3 = getAccentSoft(), TextTransparency = 0.36, TextStrokeColor3 = State.accent, TextStrokeTransparency = 0.28, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = zBase + 1, Active = false }, container)
+    local core = createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, 0), Font = Enum.Font.GothamBlack, Text = text, TextSize = fontSize, TextColor3 = Color3.fromRGB(255, 249, 228), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = zBase + 2, Active = false }, container)
+    local grad = createInstance("UIGradient", { Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, getAccentSoft()), ColorSequenceKeypoint.new(0.42, C.white), ColorSequenceKeypoint.new(0.62, State.accent), ColorSequenceKeypoint.new(1, C.white) }), Offset = Vector2.new(-1.2, 0) }, core)
+    trackTween(TweenService:Create(glowTight, TweenInfo.new(1.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { TextTransparency = 0.24, TextStrokeTransparency = 0.52 })):Play()
+    trackTween(TweenService:Create(grad, TweenInfo.new(3.0, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Offset = Vector2.new(1.2, 0) })):Play()
+    table.insert(ThemeListeners, function()
+        local soft = getAccentSoft()
+        glowWide.TextColor3 = State.accent; glowWide.TextStrokeColor3 = State.accent
+        glowTight.TextColor3 = soft; glowTight.TextStrokeColor3 = State.accent
+        core.TextColor3 = C.white:Lerp(soft, 0.20)
+        grad.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, soft), ColorSequenceKeypoint.new(0.42, C.white), ColorSequenceKeypoint.new(0.62, State.accent), ColorSequenceKeypoint.new(1, C.white) })
+    end)
+    table.insert(BrandListeners, function() glowWide.Text = State.brandName; glowTight.Text = State.brandName; core.Text = State.brandName end)
+    return container
+end
+
+local ToastHolder = createInstance("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0, 260, 0, 240), AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -14, 1, -14), ZIndex = 90, Active = false }, ScreenGui)
+createInstance("UIListLayout", { Padding = UDim.new(0, 6), VerticalAlignment = Enum.VerticalAlignment.Bottom, HorizontalAlignment = Enum.HorizontalAlignment.Right, SortOrder = Enum.SortOrder.LayoutOrder }, ToastHolder)
+
+local function showToast(title, subtitle, duration, tone)
+    if not State.alive then return end
+    local barColor = tone == "ok" and C.on or (tone == "err" and C.off or State.accent)
+    local toast = createInstance("Frame", { Size = UDim2.new(0, 248, 0, 52), BackgroundColor3 = State.bgBase:Lerp(C.dark, 0.25), BackgroundTransparency = 0.08, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 90 }, ToastHolder)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 10) }, toast)
+    createInstance("UIStroke", { Color = barColor, Thickness = 1, Transparency = 0.45 }, toast)
+    createInstance("Frame", { Size = UDim2.new(0, 3, 1, 0), BackgroundColor3 = barColor, BorderSizePixel = 0, ZIndex = 91 }, toast)
+    local lw = createInstance("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0, 26, 0, 26), Position = UDim2.new(0, 10, 0.5, -13), ZIndex = 91 }, toast)
+    createLogoBadge(lw, 26, 91)
+    createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -68, 0, 18), Position = UDim2.new(0, 44, 0, 8), Font = Enum.Font.GothamBold, Text = title or State.brandName, TextSize = 12, TextColor3 = C.textMain, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 91 }, toast)
+    createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -68, 0, 18), Position = UDim2.new(0, 44, 0, 25), Font = Enum.Font.Gotham, Text = subtitle or "", TextSize = 10, TextColor3 = C.textDim, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 91 }, toast)
+    local closeBtn = createInstance("TextButton", { BackgroundTransparency = 1, Size = UDim2.new(0, 22, 0, 22), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -4, 0, 4), Font = Enum.Font.GothamBold, Text = "x", TextSize = 12, TextColor3 = C.textDim, ZIndex = 92 }, toast)
+    local prog = createInstance("Frame", { Size = UDim2.new(1, 0, 0, 2), AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, 0), BackgroundColor3 = barColor, BorderSizePixel = 0, ZIndex = 92 }, toast)
+    local closed = false
+    local function dismiss()
+        if closed then return end
+        closed = true
+        pcall(function() TweenService:Create(toast, TweenInfo.new(0.18), { Size = UDim2.new(0, 248, 0, 0), BackgroundTransparency = 1 }):Play() end)
+        task.delay(0.20, function() pcall(function() toast:Destroy() end) end)
+    end
+    closeBtn.MouseButton1Click:Connect(dismiss)
+    local dur = duration or 2.6
+    pcall(function() TweenService:Create(prog, TweenInfo.new(dur, Enum.EasingStyle.Linear), { Size = UDim2.new(0, 0, 0, 2) }):Play() end)
+    task.delay(dur, dismiss)
+end
+
+-- ===================== BREAK IN 2 CORE LOGIC =====================
+local BI2 = {}
+function BI2.getEvents() return ReplicatedStorage:FindFirstChild("Events") end
+
+function BI2.giveTool(name)
+    local ev = BI2.getEvents()
+    local giveEv = ev and ev:FindFirstChild("GiveTool")
+    if giveEv and giveEv:IsA("RemoteEvent") then
+        pcall(function() giveEv:FireServer(name) end)
+        return true
+    end
+    return false
+end
+
+function BI2.equipGoldenArmor()
+    local ev = BI2.getEvents()
+    local vendEv = ev and ev:FindFirstChild("Vending")
+    if vendEv and vendEv:IsA("RemoteEvent") then
+        pcall(function()
+            vendEv:FireServer(3, "Armor2", "Armor", LocalPlayer.Name, 1)
+        end)
+        return true
+    end
+    return BI2.giveTool("Armor2")
+end
+
+function BI2.giveWeapon(name)
+    local ev = BI2.getEvents()
+    local ok = false
+    local vendEv = ev and ev:FindFirstChild("Vending")
+    if vendEv and vendEv:IsA("RemoteEvent") then
+        pcall(function() vendEv:FireServer(3, name, "Weapons", LocalPlayer.Name, 1) end)
+        ok = true
+    end
+    if BI2.giveTool(name) then ok = true end
+    return ok
+end
+
+function BI2.countTool(name)
+    local n, target = 0, string.lower(tostring(name or ""))
+    local char = LocalPlayer and LocalPlayer.Character
+    local bp = LocalPlayer and LocalPlayer:FindFirstChildOfClass("Backpack")
+    for _, box in ipairs({ char, bp }) do
+        if box then
+            for _, c in ipairs(box:GetChildren()) do
+                if c:IsA("Tool") and (c.Name == name or string.lower(c.Name) == target) then n += 1 end
+            end
+        end
+    end
+    return n
+end
+
+function BI2.train5x(statName)
+    local ev = BI2.getEvents()
+    local st = ev and ev:FindFirstChild("RainbowWhatStat")
+    if not (st and st:IsA("RemoteEvent")) then return false end
+    for _ = 1, 5 do pcall(function() st:FireServer(statName) end) task.wait(0.05) end
+    return true
+end
+
+function BI2.equipAllGear()
+    if State.isEquippingAll then return false end
+    State.isEquippingAll = true
+    local ok = false
+
+    pcall(function()
+        if BI2.equipGoldenArmor() then ok = true end
+        task.wait(0.12)
+
+        local char = LocalPlayer and LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local bp = LocalPlayer and LocalPlayer:FindFirstChildOfClass("Backpack")
+
+        local best = nil
+        if bp then
+            best = bp:FindFirstChild("Pitchfork") or bp:FindFirstChild("Crowbar") or bp:FindFirstChild("Hammer") or bp:FindFirstChild("Bat")
+        end
+        if not best and char then
+            best = char:FindFirstChild("Pitchfork") or char:FindFirstChild("Crowbar") or char:FindFirstChild("Hammer") or char:FindFirstChild("Bat")
+        end
+        if not best then
+            BI2.giveWeapon("Pitchfork")
+            task.wait(0.15)
+            bp = LocalPlayer and LocalPlayer:FindFirstChildOfClass("Backpack")
+            best = bp and (bp:FindFirstChild("Pitchfork") or bp:FindFirstChild("Crowbar") or bp:FindFirstChild("Hammer") or bp:FindFirstChild("Bat"))
+        end
+        if best and hum and best:IsA("Tool") and best.Parent ~= char then
+            hum:EquipTool(best)
+        end
+        task.wait(0.12)
+
+        for _ = 1, 3 do
+            BI2.giveTool("Cookie")
+            task.wait(0.10)
+        end
+
+        BI2.train5x("Strength")
+        task.wait(0.08)
+        BI2.train5x("Speed")
+
+        ok = true
+    end)
+
+    State.isEquippingAll = false
+    return ok
+end
+
+local WEAPONS = { bat = true, pitchfork = true, hammer = true, crowbar = true, wrench = true, broom = true, icepick = true, sword = true, knife = true }
+local GOOD_ITEMS = { goldenapple = true, rainbowpizza = true, rainbowpizzabox = true, medkit = true, book = true, armor2 = true, goldkey = true, phone = true }
+function BI2.dropTool(tool)
+    if not (tool and tool:IsA("Tool")) then return false end
+    return pcall(function()
+        local ev = BI2.getEvents()
+        local d = ev and ev:FindFirstChild("DropTool")
+        if d and d:IsA("RemoteEvent") then pcall(function() d:FireServer(tool.Name) end) end
+        tool:Destroy()
+    end)
+end
+function BI2.cleanTrash(keepOnlyWeapons)
+    local n = 0
+    local char = LocalPlayer and LocalPlayer.Character
+    local bp = LocalPlayer and LocalPlayer:FindFirstChildOfClass("Backpack")
+    for _, box in ipairs({ char, bp }) do
+        if box then
+            for _, c in ipairs(box:GetChildren()) do
+                if c:IsA("Tool") then
+                    local nm = string.lower(c.Name)
+                    if keepOnlyWeapons then
+                        if not WEAPONS[nm] and BI2.dropTool(c) then n += 1 end
+                    else
+                        if not WEAPONS[nm] and not GOOD_ITEMS[nm] and BI2.dropTool(c) then n += 1 end
+                    end
+                end
+            end
+        end
+    end
+    return n
+end
+
+-- ===================== WIDGET BUILDERS =====================
+local W = {}
+function W.divider(p) return createInstance("Frame", { Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = C.border, BackgroundTransparency = 0.72, BorderSizePixel = 0, ZIndex = 22 }, p) end
+
+function W.section(p, txt, defaultOpen)
+    local open = (defaultOpen ~= false)
+    local header = createInstance("TextButton", {
+        Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = getBgSidebar(), BackgroundTransparency = 0.40,
+        Text = "", AutoButtonColor = false, ZIndex = 22,
+    }, p)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 7) }, header)
+    local hStroke = createInstance("UIStroke", { Color = C.border, Thickness = 1, Transparency = 0.80 }, header)
+
+    local bar = createInstance("Frame", { Size = UDim2.new(0, 3, 0, 14), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 6, 0.5, 0), BackgroundColor3 = State.accent, BorderSizePixel = 0, ZIndex = 23, Active = false }, header)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, bar)
+
+    local lbl = createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -44, 1, 0), Position = UDim2.new(0, 15, 0, 0), Font = Enum.Font.GothamBold, Text = txt, TextSize = 11, TextColor3 = State.accent:Lerp(C.white, 0.25), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 23, Active = false }, header)
+    local arrow = createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(0, 24, 1, 0), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6, 0, 0), Font = Enum.Font.GothamBold, Text = open and "v" or ">", TextSize = 11, TextColor3 = State.accent, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 23, Active = false }, header)
+
+    local body = createInstance("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Visible = open, ZIndex = 22 }, p)
+    createInstance("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, body)
+
+    local function setOpen(v) open = (v == true); body.Visible = open; arrow.Text = open and "v" or ">" end
+    header.MouseButton1Click:Connect(function() setOpen(not open) end)
+
+    table.insert(ThemeListeners, function()
+        header.BackgroundColor3 = getBgSidebar(); hStroke.Color = C.border; bar.BackgroundColor3 = State.accent
+        lbl.TextColor3 = State.accent:Lerp(C.white, 0.25); arrow.TextColor3 = State.accent
+    end)
+    return body, { header = header, body = body, setOpen = setOpen }
+end
+
+function W.card(p, h, searchKey, secCtrl)
+    local card = createInstance("Frame", { Size = UDim2.new(1, 0, 0, h or 42), BackgroundColor3 = getBgCard(), BackgroundTransparency = 0.16, BorderSizePixel = 0, ZIndex = 22 }, p)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 9) }, card)
+    createInstance("UIStroke", { Color = C.border, Thickness = 1, Transparency = 0.80 }, card)
+    table.insert(ThemeListeners, function() card.BackgroundColor3 = getBgCard() end)
+    if searchKey then table.insert(SearchableCards, { frame = card, key = toLowerVN(searchKey), sec = secCtrl }) end
+    return card
+end
+
+function W.scrollPickerBar(p, title, items, onPick, secCtrl)
+    local searchParts = { title }
+    for _, it in ipairs(items) do table.insert(searchParts, it.label .. " " .. it.id) end
+    local card = W.card(p, 58, table.concat(searchParts, " "), secCtrl)
+
+    createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -20, 0, 15), Position = UDim2.new(0, 10, 0, 5), Font = Enum.Font.GothamBold, Text = title .. "  (vuốt ngang chọn)", TextSize = 10, TextColor3 = C.textMain, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 23 }, card)
+
+    local scroller = createInstance("ScrollingFrame", {
+        Size = UDim2.new(1, -16, 0, 30), Position = UDim2.new(0, 8, 0, 23), BackgroundColor3 = getBgInput(), BackgroundTransparency = 0.35, BorderSizePixel = 0,
+        ScrollingDirection = Enum.ScrollingDirection.X, AutomaticCanvasSize = Enum.AutomaticSize.X, CanvasSize = UDim2.new(0, 0, 0, 0), ScrollBarThickness = 2, ScrollBarImageColor3 = State.accent, ZIndex = 23,
+    }, card)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 7) }, scroller)
+    createInstance("UIPadding", { PaddingLeft = UDim.new(0, 5), PaddingRight = UDim.new(0, 5), PaddingTop = UDim.new(0, 3), PaddingBottom = UDim.new(0, 3) }, scroller)
+    createInstance("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), VerticalAlignment = Enum.VerticalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder }, scroller)
+    table.insert(ThemeListeners, function() scroller.BackgroundColor3 = getBgInput(); scroller.ScrollBarImageColor3 = State.accent end)
+
+    for _, it in ipairs(items) do
+        local b = createInstance("TextButton", { Size = UDim2.new(0, 0, 0, 22), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = getBgCard(), Font = Enum.Font.GothamBold, Text = it.label, TextSize = 9, TextColor3 = C.textMain, AutoButtonColor = false, ZIndex = 24 }, scroller)
+        createInstance("UICorner", { CornerRadius = UDim.new(0, 6) }, b)
+        createInstance("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) }, b)
+        local bst = createInstance("UIStroke", { Color = State.accent, Thickness = 1, Transparency = 0.65 }, b)
+        table.insert(ThemeListeners, function() b.BackgroundColor3 = getBgCard(); bst.Color = State.accent end)
+        b.MouseButton1Click:Connect(function() if onPick then onPick(it) end end)
+    end
+    return card
+end
+
+function W.slider(p, title, minVal, maxVal, initVal, unit, onChanged, secCtrl)
+    local card = W.card(p, 52, title .. " thanh kéo tầm đánh slider", secCtrl)
+    local cur = math.clamp(math.floor((initVal or minVal) + 0.5), minVal, maxVal)
+
+    createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(0.65, -10, 0, 16), Position = UDim2.new(0, 10, 0, 6), Font = Enum.Font.GothamBold, Text = title, TextSize = 10, TextColor3 = C.textMain, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 23 }, card)
+    local valLbl = createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(0.35, -10, 0, 16), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 6), Font = Enum.Font.GothamBold, Text = tostring(cur) .. (unit or ""), TextSize = 10, TextColor3 = State.accent, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 23 }, card)
+    local hit = createInstance("TextButton", { Size = UDim2.new(1, -20, 0, 22), Position = UDim2.new(0, 10, 0, 24), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 25 }, card)
+    local track = createInstance("Frame", { Size = UDim2.new(1, 0, 0, 7), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0), BackgroundColor3 = getBgInput(), BorderSizePixel = 0, ZIndex = 23, Active = false }, hit)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, track)
+    local initRatio = (cur - minVal) / math.max(1, maxVal - minVal)
+    local fill = createInstance("Frame", { Size = UDim2.new(initRatio, 0, 1, 0), BackgroundColor3 = State.accent, BorderSizePixel = 0, ZIndex = 24, Active = false }, track)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, fill)
+    local knob = createInstance("Frame", { Size = UDim2.new(0, 15, 0, 15), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(initRatio, 0, 0.5, 0), BackgroundColor3 = C.white, BorderSizePixel = 0, ZIndex = 26, Active = false }, track)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, knob)
+    local kStroke = createInstance("UIStroke", { Color = State.accent, Thickness = 1.6 }, knob)
+    table.insert(ThemeListeners, function() valLbl.TextColor3 = State.accent; track.BackgroundColor3 = getBgInput(); fill.BackgroundColor3 = State.accent; kStroke.Color = State.accent end)
+
+    local function setFromX(xPos)
+        local absPos = track.AbsolutePosition.X; local absW = math.max(1, track.AbsoluteSize.X)
+        local ratio = math.clamp((xPos - absPos) / absW, 0, 1)
+        cur = math.clamp(math.floor(minVal + ratio * (maxVal - minVal) + 0.5), minVal, maxVal)
+        local snapRatio = (cur - minVal) / math.max(1, maxVal - minVal)
+        fill.Size = UDim2.new(snapRatio, 0, 1, 0); knob.Position = UDim2.new(snapRatio, 0, 0.5, 0)
+        valLbl.Text = tostring(cur) .. (unit or "")
+        if onChanged then onChanged(cur) end
+    end
+
+    local sliding = false
+    trackConn(hit.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then sliding = true; setFromX(inp.Position.X) end
+    end))
+    trackConn(UserInputService.InputChanged:Connect(function(inp)
+        if sliding and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then setFromX(inp.Position.X) end
+    end))
+    trackConn(UserInputService.InputEnded:Connect(function(inp)
+        if sliding and (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) then sliding = false; scheduleSave() end
+    end))
+    return card
+end
+
+function W.toggle(p, title, desc, init, cb, secCtrl)
+    local card = W.card(p, desc and 46 or 38, title .. " " .. (desc or ""), secCtrl)
+    createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -60, 0, 18), Position = UDim2.new(0, 10, 0, desc and 6 or 10), Font = Enum.Font.GothamBold, Text = title, TextSize = 11, TextColor3 = C.textMain, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 23 }, card)
+    local descLbl
+    if desc then descLbl = createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -60, 0, 14), Position = UDim2.new(0, 10, 0, 24), Font = Enum.Font.Gotham, Text = desc, TextSize = 9, TextColor3 = C.textDim, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 23 }, card) end
+    local st = init == true
+    local sw = createInstance("TextButton", { Size = UDim2.new(0, 38, 0, 20), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), BackgroundColor3 = st and C.on or getBgInput(), Text = "", AutoButtonColor = false, ZIndex = 24 }, card)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, sw)
+    local knob = createInstance("Frame", { Size = UDim2.new(0, 14, 0, 14), AnchorPoint = Vector2.new(0, 0.5), Position = st and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0), BackgroundColor3 = C.white, BorderSizePixel = 0, ZIndex = 25 }, sw)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, knob)
+    local function setV(v)
+        st = v == true
+        pcall(function()
+            TweenService:Create(sw, TweenInfo.new(0.16), { BackgroundColor3 = st and C.on or getBgInput() }):Play()
+            TweenService:Create(knob, TweenInfo.new(0.16), { Position = st and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0) }):Play()
+        end)
+    end
+    sw.MouseButton1Click:Connect(function() setV(not st); if cb then cb(st) end end)
+    return card, setV, descLbl
+end
+
+function W.action(p, title, desc, btnTxt, cb, secCtrl)
+    local card = W.card(p, desc and 46 or 38, title .. " " .. (desc or ""), secCtrl)
+    createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -104, 0, 18), Position = UDim2.new(0, 10, 0, desc and 6 or 10), Font = Enum.Font.GothamBold, Text = title, TextSize = 11, TextColor3 = C.textMain, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 23 }, card)
+    if desc then createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -104, 0, 14), Position = UDim2.new(0, 10, 0, 24), Font = Enum.Font.Gotham, Text = desc, TextSize = 9, TextColor3 = C.textDim, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 23 }, card) end
+    local btn = createInstance("TextButton", { Size = UDim2.new(0, 86, 0, 26), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), BackgroundColor3 = State.accent, Font = Enum.Font.GothamBold, Text = btnTxt, TextSize = 10, TextColor3 = Color3.fromRGB(16, 18, 24), AutoButtonColor = false, ZIndex = 24 }, card)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 7) }, btn)
+    table.insert(ThemeListeners, function() btn.BackgroundColor3 = State.accent end)
+    btn.MouseButton1Click:Connect(function() if cb then cb() end end)
+    return card
+end
+
+-- ===================== MAIN WINDOW BUILD (3 NGAN: CHUC NANG -> NANG CAO -> HO TRO) =====================
+local function getDefaultSize(mode)
+    local vp = getViewport()
+    if mode == "compact" then return math.clamp(math.floor(vp.X * 0.36), 255, 290), math.clamp(math.floor(vp.Y * 0.80), 270, 340)
+    elseif mode == "vertical" then return math.clamp(math.floor(vp.X * 0.42), 290, 340), math.clamp(math.floor(vp.Y * 0.86), 300, 390) end
+    return math.clamp(math.floor(vp.X * 0.68), 430, 600), math.clamp(math.floor(vp.Y * 0.80), 268, 360)
+end
+
+do
+    local iw, ih = getDefaultSize(State.layoutMode)
+    if type(State.customW) == "number" and type(State.customH) == "number" then
+        local vp = getViewport()
+        iw = math.clamp(State.customW, 250, vp.X - 16); ih = math.clamp(State.customH, 230, vp.Y - 20)
+    end
+
+    UI.MainShadow = createInstance("Frame", { Name = "MainShadow", Size = UDim2.new(0, iw + 18, 0, ih + 18), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.72, BorderSizePixel = 0, Visible = false, ZIndex = 18, Active = false }, ScreenGui)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 18) }, UI.MainShadow)
+
+    UI.MainFrame = createInstance("Frame", { Name = "MainFrame", Size = UDim2.new(0, iw, 0, ih), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundColor3 = State.bgBase, BackgroundTransparency = getGlassTrans(), BorderSizePixel = 0, ClipsDescendants = true, Visible = false, Active = false, ZIndex = 20 }, ScreenGui)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 13) }, UI.MainFrame)
+    UI.MainScale = createInstance("UIScale", { Scale = 1 }, UI.MainFrame)
+    local mStroke = createInstance("UIStroke", { Color = C.white, Thickness = 1, Transparency = 0.65 }, UI.MainFrame)
+    local mGrad = createInstance("UIGradient", { Rotation = 90, Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, C.white), ColorSequenceKeypoint.new(1, State.accent) }) }, mStroke)
+    local topGlow = createInstance("Frame", { Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = State.accent, BorderSizePixel = 0, ZIndex = 23 }, UI.MainFrame)
+    local tGrad = createInstance("UIGradient", { Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, State.bgBase), ColorSequenceKeypoint.new(0.5, getAccentSoft()), ColorSequenceKeypoint.new(1, State.bgBase) }), Offset = Vector2.new(-0.8, 0) }, topGlow)
+    trackTween(TweenService:Create(tGrad, TweenInfo.new(2.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Offset = Vector2.new(0.8, 0) })):Play()
+
+    local Header = createInstance("Frame", { Size = UDim2.new(1, 0, 0, 42), BackgroundColor3 = getBgSidebar(), BackgroundTransparency = 0.30, BorderSizePixel = 0, ZIndex = 21 }, UI.MainFrame)
+    createInstance("Frame", { Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1), BackgroundColor3 = C.border, BackgroundTransparency = 0.72, BorderSizePixel = 0, ZIndex = 22 }, Header)
+    local hl = createInstance("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0, 28, 0, 28), Position = UDim2.new(0, 10, 0.5, -14), ZIndex = 22 }, Header)
+    createLogoBadge(hl, 28, 22)
+    local ht = createLuxuryGlowLabel(Header, State.brandName, 14, 150, 20, 22)
+    ht.Position = UDim2.new(0, 46, 0, 5)
+    local hSub = createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(0, 160, 0, 12), Position = UDim2.new(0, 46, 0, 24), Font = Enum.Font.GothamBold, Text = "Break In 2  |  " .. State.authorText, TextSize = 9, TextColor3 = State.accent:Lerp(C.white, 0.22), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 22 }, Header)
+
+    local function hBtn(txt, off, w)
+        local b = createInstance("TextButton", { Size = UDim2.new(0, w or 24, 0, 24), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, off, 0.5, 0), BackgroundColor3 = getBgCard(), BackgroundTransparency = 0.25, Font = Enum.Font.GothamBold, Text = txt, TextSize = 11, TextColor3 = C.textMain, AutoButtonColor = false, ZIndex = 24 }, Header)
+        createInstance("UICorner", { CornerRadius = UDim.new(0, 6) }, b)
+        local st = createInstance("UIStroke", { Color = C.border, Transparency = 0.72, Thickness = 1 }, b)
+        table.insert(ThemeListeners, function() b.BackgroundColor3 = getBgCard(); st.Color = State.accent end)
+        return b
+    end
+    UI.BtnClose = hBtn("x", -8, 24); UI.BtnMin = hBtn("-", -36, 24); UI.BtnMax = hBtn("+", -64, 24); UI.BtnLayout = hBtn("Ngang", -94, 48)
+
+    UI.Sidebar = createInstance("Frame", { Size = UDim2.new(0, 128, 1, -42), Position = UDim2.new(0, 0, 0, 42), BackgroundColor3 = getBgSidebar(), BackgroundTransparency = 0.14, BorderSizePixel = 0, ZIndex = 21 }, UI.MainFrame)
+    createInstance("Frame", { Size = UDim2.new(0, 1, 1, 0), Position = UDim2.new(1, -1, 0, 0), BackgroundColor3 = C.border, BackgroundTransparency = 0.72, BorderSizePixel = 0, ZIndex = 22 }, UI.Sidebar)
+
+    local sBox = createInstance("TextBox", { Size = UDim2.new(1, -14, 0, 26), Position = UDim2.new(0, 7, 0, 8), BackgroundColor3 = getBgInput(), Font = Enum.Font.Gotham, PlaceholderText = "Tìm nhanh...", PlaceholderColor3 = C.textDim, Text = "", TextSize = 10, TextColor3 = C.textMain, ClearTextOnFocus = false, ZIndex = 22 }, UI.Sidebar)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 7) }, sBox)
+    trackConn(sBox:GetPropertyChangedSignal("Text"):Connect(function()
+        local q = toLowerVN(sBox.Text)
+        for _, item in ipairs(SearchableCards) do
+            local match = (q == "") or (item.key:find(q, 1, true) ~= nil)
+            item.frame.Visible = match
+            if q ~= "" and match and item.sec then item.sec.setOpen(true) end
+        end
+    end))
+
+    UI.TabFuncBtn = createInstance("TextButton", { Size = UDim2.new(1, -14, 0, 30), Position = UDim2.new(0, 7, 0, 42), BackgroundColor3 = State.accent, BackgroundTransparency = 0.86, Font = Enum.Font.GothamBold, Text = "  Chức Năng", TextSize = 11, TextColor3 = C.textMain, TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false, ZIndex = 22 }, UI.Sidebar)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 7) }, UI.TabFuncBtn)
+    UI.TabFuncBar = createInstance("Frame", { Size = UDim2.new(0, 3, 0.62, 0), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0), BackgroundColor3 = State.accent, BorderSizePixel = 0, ZIndex = 23 }, UI.TabFuncBtn)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, UI.TabFuncBar)
+
+    UI.TabAdvBtn = createInstance("TextButton", { Size = UDim2.new(1, -14, 0, 30), Position = UDim2.new(0, 7, 0, 76), BackgroundColor3 = State.accent, BackgroundTransparency = 1, Font = Enum.Font.GothamBold, Text = "  Nâng Cao", TextSize = 11, TextColor3 = C.textDim, TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false, ZIndex = 22 }, UI.Sidebar)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 7) }, UI.TabAdvBtn)
+    UI.TabAdvBar = createInstance("Frame", { Size = UDim2.new(0, 3, 0.62, 0), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0), BackgroundColor3 = State.accent, BorderSizePixel = 0, Visible = false, ZIndex = 23 }, UI.TabAdvBtn)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, UI.TabAdvBar)
+
+    UI.TabSupBtn = createInstance("TextButton", { Size = UDim2.new(1, -14, 0, 30), Position = UDim2.new(0, 7, 0, 110), BackgroundColor3 = State.accent, BackgroundTransparency = 1, Font = Enum.Font.GothamBold, Text = "  Hỗ Trợ", TextSize = 11, TextColor3 = C.textDim, TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false, ZIndex = 22 }, UI.Sidebar)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 7) }, UI.TabSupBtn)
+    UI.TabSupBar = createInstance("Frame", { Size = UDim2.new(0, 3, 0.62, 0), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0), BackgroundColor3 = State.accent, BorderSizePixel = 0, Visible = false, ZIndex = 23 }, UI.TabSupBtn)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, UI.TabSupBar)
+
+    local av = createInstance("Frame", { Size = UDim2.new(1, -14, 0, 42), AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -8), BackgroundColor3 = getBgCard(), BackgroundTransparency = 0.28, BorderSizePixel = 0, ZIndex = 22 }, UI.Sidebar)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 8) }, av)
+    local avImg = createInstance("ImageLabel", { Size = UDim2.new(0, 28, 0, 28), Position = UDim2.new(0, 6, 0.5, -14), BackgroundColor3 = getBgInput(), Image = "", ZIndex = 23 }, av)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, avImg)
+    task.spawn(function() pcall(function() local th = Players:GetUserThumbnailAsync(LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100); if State.alive and th then avImg.Image = th end end) end)
+    createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -42, 0, 15), Position = UDim2.new(0, 38, 0, 7), Font = Enum.Font.GothamBold, Text = LocalPlayer.DisplayName, TextSize = 10, TextColor3 = C.textMain, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 23 }, av)
+    local avSub = createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -42, 0, 12), Position = UDim2.new(0, 38, 0, 22), Font = Enum.Font.Gotham, Text = State.brandName, TextSize = 9, TextColor3 = State.accent, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 23 }, av)
+    table.insert(BrandListeners, function() avSub.Text = State.brandName end)
+
+    UI.ContentArea = createInstance("Frame", { Size = UDim2.new(1, -128, 1, -42), Position = UDim2.new(0, 128, 0, 42), BackgroundTransparency = 1, ZIndex = 21 }, UI.MainFrame)
+    local function mkPage()
+        local sf = createInstance("ScrollingFrame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = State.accent, CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 21 }, UI.ContentArea)
+        createInstance("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 14), PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) }, sf)
+        createInstance("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, sf)
+        table.insert(ThemeListeners, function() sf.ScrollBarImageColor3 = State.accent end)
+        return sf
+    end
+    UI.FuncPage = mkPage(); UI.AdvPage = mkPage(); UI.AdvPage.Visible = false; UI.SupPage = mkPage(); UI.SupPage.Visible = false
+
+    table.insert(ThemeListeners, function()
+        UI.MainFrame.BackgroundColor3 = State.bgBase; UI.MainFrame.BackgroundTransparency = getGlassTrans()
+        Header.BackgroundColor3 = getBgSidebar(); UI.Sidebar.BackgroundColor3 = getBgSidebar(); sBox.BackgroundColor3 = getBgInput()
+        av.BackgroundColor3 = getBgCard(); avSub.TextColor3 = State.accent; hSub.TextColor3 = State.accent:Lerp(C.white, 0.22)
+        topGlow.BackgroundColor3 = State.accent
+        tGrad.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, State.bgBase), ColorSequenceKeypoint.new(0.5, getAccentSoft()), ColorSequenceKeypoint.new(1, State.bgBase) })
+        mGrad.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, C.white), ColorSequenceKeypoint.new(1, State.accent) })
+        UI.TabFuncBar.BackgroundColor3 = State.accent; UI.TabAdvBar.BackgroundColor3 = State.accent; UI.TabSupBar.BackgroundColor3 = State.accent
+        UI.TabFuncBtn.BackgroundColor3 = State.accent; UI.TabAdvBtn.BackgroundColor3 = State.accent; UI.TabSupBtn.BackgroundColor3 = State.accent
+    end)
+
+    local wDrag, wStart, wPos = false, nil, nil
+    trackConn(Header.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then wDrag = true; wStart = inp.Position; wPos = UI.MainFrame.Position end
+    end))
+    trackConn(UserInputService.InputChanged:Connect(function(inp)
+        if wDrag and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+            local d = inp.Position - wStart; local p = UDim2.new(wPos.X.Scale, wPos.X.Offset + d.X, wPos.Y.Scale, wPos.Y.Offset + d.Y)
+            UI.MainFrame.Position = p; UI.MainShadow.Position = p
+        end
+    end))
+    trackConn(UserInputService.InputEnded:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then wDrag = false end
+    end))
+
+    local rh = createInstance("TextButton", { Size = UDim2.new(0, 20, 0, 20), AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -2, 1, -2), BackgroundTransparency = 1, Text = "/", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = State.accent, ZIndex = 28 }, UI.MainFrame)
+    local res, rS, rW, rH = false, nil, 0, 0
+    trackConn(rh.InputBegan:Connect(function(inp) if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then res = true; rS = inp.Position; rW = UI.MainFrame.AbsoluteSize.X; rH = UI.MainFrame.AbsoluteSize.Y end end))
+    trackConn(UserInputService.InputChanged:Connect(function(inp)
+        if res and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+            local d = inp.Position - rS; local vp = getViewport()
+            local nw = math.clamp(rW + d.X, 320, vp.X - 16); local nh = math.clamp(rH + d.Y, 230, vp.Y - 20)
+            UI.MainFrame.Size = UDim2.new(0, nw, 0, nh); UI.MainShadow.Size = UDim2.new(0, nw + 18, 0, nh + 18); State.customW = nw; State.customH = nh
+        end
+    end))
+    trackConn(UserInputService.InputEnded:Connect(function(inp) if res and (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) then res = false; scheduleSave() end end))
+end
+
+local function applyTheme() for _, fn in ipairs(ThemeListeners) do pcall(fn) end; scheduleSave() end
+
+local function setTab(tab)
+    State.activeTab = tab
+    local isF, isA, isS = (tab == "func"), (tab == "adv"), (tab == "sup")
+    UI.FuncPage.Visible = isF; UI.AdvPage.Visible = isA; UI.SupPage.Visible = isS
+    UI.TabFuncBtn.BackgroundTransparency = isF and 0.86 or 1; UI.TabFuncBtn.TextColor3 = isF and C.textMain or C.textDim; UI.TabFuncBar.Visible = isF
+    UI.TabAdvBtn.BackgroundTransparency = isA and 0.86 or 1; UI.TabAdvBtn.TextColor3 = isA and C.textMain or C.textDim; UI.TabAdvBar.Visible = isA
+    UI.TabSupBtn.BackgroundTransparency = isS and 0.86 or 1; UI.TabSupBtn.TextColor3 = isS and C.textMain or C.textDim; UI.TabSupBar.Visible = isS
+end
+UI.TabFuncBtn.MouseButton1Click:Connect(function() setTab("func") end)
+UI.TabAdvBtn.MouseButton1Click:Connect(function() setTab("adv") end)
+UI.TabSupBtn.MouseButton1Click:Connect(function() setTab("sup") end)
+
+local function applyLayout(mode, wO, hO)
+    State.layoutMode = mode; local w, h = getDefaultSize(mode)
+    if wO and hO then w, h = wO, hO end
+    local vp = getViewport(); w = math.clamp(w, mode == "horizontal" and 380 or 250, vp.X - 16); h = math.clamp(h, mode == "horizontal" and 230 or 260, vp.Y - 20)
+    local sideW = (mode == "horizontal") and 128 or 96
+    pcall(function()
+        TweenService:Create(UI.MainFrame, TweenInfo.new(0.20), { Size = UDim2.new(0, w, 0, h) }):Play()
+        TweenService:Create(UI.MainShadow, TweenInfo.new(0.20), { Size = UDim2.new(0, w + 18, 0, h + 18) }):Play()
+        UI.Sidebar.Size = UDim2.new(0, sideW, 1, -42); UI.ContentArea.Size = UDim2.new(1, -sideW, 1, -42); UI.ContentArea.Position = UDim2.new(0, sideW, 0, 42)
+    end)
+    UI.BtnLayout.Text = mode == "horizontal" and "Ngang" or (mode == "compact" and "Gọn" or "Dọc"); scheduleSave()
+end
+UI.BtnLayout.MouseButton1Click:Connect(function() applyLayout(State.layoutMode == "horizontal" and "compact" or (State.layoutMode == "compact" and "vertical" or "horizontal")) end)
+do
+    local isMax, prevSz = false, { w = 540, h = 324 }
+    UI.BtnMax.MouseButton1Click:Connect(function()
+        local vp = getViewport()
+        if not isMax then prevSz.w = UI.MainFrame.AbsoluteSize.X; prevSz.h = UI.MainFrame.AbsoluteSize.Y; isMax = true; applyLayout(State.layoutMode, math.floor(vp.X * 0.88), math.floor(vp.Y * 0.86))
+        else isMax = false; applyLayout(State.layoutMode, prevSz.w, prevSz.h) end
+    end)
+end
+
+-- ===================== TAB 1: CHUC NANG =====================
+do
+    local P = UI.FuncPage
+    local eqBody, eqCtrl = W.section(P, "Trang Bị Nhanh & Áo Giáp Vàng", true)
+
+    W.action(eqBody, "Trang Bị Tất Cả (Auto)", "1. Giáp Vàng -> 2. Vũ Khí Mạnh -> 3. 3 Gói Bánh -> 4. Sức Mạnh & Tốc Độ +5", "Trang Bị", function()
+        task.spawn(function()
+            showToast("Trang Bị Tất Cả", "Đang chạy: Giáp -> Vũ khí -> 3 Bánh -> +5 Stat...", 1.8)
+            local ok = BI2.equipAllGear()
+            showToast("Hoàn tất", ok and "Đã mặc Giáp Vàng, cầm vũ khí, 3 bánh & +5 stat!" or "Không tìm thấy sự kiện game.", 2.2, ok and "ok" or "err")
+        end)
+    end, eqCtrl)
+
+    W.action(eqBody, "Mặc Áo Giáp Vàng (Armor2)", "Dùng sự kiện Vending để mặc thẳng giáp vàng lên người", "Mặc Giáp", function()
+        local ok = BI2.equipGoldenArmor()
+        showToast("Áo Giáp Vàng", ok and "Đã mặc Áo Giáp Vàng (Armor2)!" or "Không tìm thấy Vending.", 2.0, ok and "ok" or "err")
+    end, eqCtrl)
+
+    local gBody, gCtrl = W.section(P, "Tập Gym Siêu Nhanh (+5 Trong 1 Nhấn)", true)
+    local gymCard = W.card(gBody, 46, "Tập Sức Mạnh Tốc Độ Strength Speed", gCtrl)
+    createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(0.42, 0, 1, 0), Position = UDim2.new(0, 10, 0, 0), Font = Enum.Font.GothamBold, Text = "Lên chỉ số nhanh:", TextSize = 10, TextColor3 = C.textMain, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 23 }, gymCard)
+    local bStr = createInstance("TextButton", { Size = UDim2.new(0, 90, 0, 28), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -106, 0.5, 0), BackgroundColor3 = State.accent, Font = Enum.Font.GothamBold, Text = "+5 Sức Mạnh", TextSize = 10, TextColor3 = Color3.fromRGB(16, 18, 24), AutoButtonColor = false, ZIndex = 24 }, gymCard)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 7) }, bStr)
+    local bSpd = createInstance("TextButton", { Size = UDim2.new(0, 90, 0, 28), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), BackgroundColor3 = Color3.fromRGB(72, 202, 255), Font = Enum.Font.GothamBold, Text = "+5 Tốc Độ", TextSize = 10, TextColor3 = Color3.fromRGB(16, 18, 24), AutoButtonColor = false, ZIndex = 24 }, gymCard)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 7) }, bSpd)
+    table.insert(ThemeListeners, function() bStr.BackgroundColor3 = State.accent end)
+    bStr.MouseButton1Click:Connect(function() task.spawn(function() local ok = BI2.train5x("Strength"); showToast("Gym +5", ok and "Đã gọi +5 Strength!" or "Chưa tìm thấy Remote.", 1.8, ok and "ok" or "err") end) end)
+    bSpd.MouseButton1Click:Connect(function() task.spawn(function() local ok = BI2.train5x("Speed"); showToast("Gym +5", ok and "Đã gọi +5 Speed!" or "Chưa tìm thấy Remote.", 1.8, ok and "ok" or "err") end) end)
+
+    local pBody, pCtrl = W.section(P, "Thanh Chọn Đồ & Vũ Khí Nhanh", true)
+    W.scrollPickerBar(pBody, "Đồ Xịn & Vật Phẩm", {
+        { id = "Armor2", label = "Áo Giáp Vàng (Armor2)" }, { id = "GoldenApple", label = "Táo Vàng (GoldenApple)" },
+        { id = "RainbowPizza", label = "Pizza Cầu Vồng (Rainbow)" }, { id = "RainbowPizzaBox", label = "Hộp Cầu Vồng (Box)" },
+        { id = "GoldPizza", label = "Pizza Vàng (GoldPizza)" }, { id = "GoldKey", label = "Chìa Khóa Vàng (GoldKey)" },
+        { id = "MedKit", label = "Băng Cứu Thương (MedKit)" }, { id = "Book", label = "Cuốn Sách (Book)" },
+        { id = "Phone", label = "Điện Thoại (Phone)" }, { id = "Lollipop", label = "Kẹo Mút (Lollipop)" },
+        { id = "Chips", label = "Chip (Chips)" }, { id = "Cookie", label = "Bánh (Cookie)" },
+    }, function(it)
+        if it.id == "Armor2" then local ok = BI2.equipGoldenArmor(); showToast("Áo Giáp Vàng", ok and "Đã mặc Áo Giáp Vàng!" or "Lỗi Vending.", 1.8, ok and "ok" or "err")
+        else local ok = BI2.giveTool(it.id); showToast("Lấy Đồ Xịn", ok and ("Đã xin " .. it.label .. "!") or "Lỗi GiveTool.", 1.8, ok and "ok" or "err") end
+    end, pCtrl)
+
+    W.scrollPickerBar(pBody, "Vũ Khí (Kèm Tên Gốc)", {
+        { id = "Pitchfork", label = "Chĩa (Pitchfork)" }, { id = "Hammer", label = "Búa (Hammer)" },
+        { id = "Crowbar", label = "Xà Beng (Crowbar)" }, { id = "Wrench", label = "Cờ Lê (Wrench)" },
+        { id = "Bat", label = "Gậy (Bat)" }, { id = "Broom", label = "Chổi (Broom)" },
+    }, function(it)
+        local ok = BI2.giveWeapon(it.id); showToast("Vũ Khí", ok and ("Đã xin " .. it.label .. "!") or "Lỗi lấy vũ khí.", 1.8, ok and "ok" or "err")
+    end, pCtrl)
+
+    local tBody, tCtrl = W.section(P, "Bỏ Rác Slot (Dọn Túi)", false)
+    local tCard = W.card(tBody, 46, "Bỏ rác slot dọn túi xóa đồ thừa", tCtrl)
+    local tRow = createInstance("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -16, 1, 0), Position = UDim2.new(0, 8, 0, 0), ZIndex = 23 }, tCard)
+    createInstance("UIGridLayout", { CellSize = UDim2.new(0.32, 0, 0, 28), CellPadding = UDim2.new(0.02, 0, 0, 0), VerticalAlignment = Enum.VerticalAlignment.Center }, tRow)
+    local bDrop = createInstance("TextButton", { BackgroundColor3 = C.off, Font = Enum.Font.GothamBold, Text = "Bỏ Đang Cầm", TextSize = 9, TextColor3 = C.white, AutoButtonColor = false, ZIndex = 24 }, tRow); createInstance("UICorner", { CornerRadius = UDim.new(0, 6) }, bDrop)
+    bDrop.MouseButton1Click:Connect(function()
+        local char = LocalPlayer and LocalPlayer.Character; local ok = false
+        if char then for _, c in ipairs(char:GetChildren()) do if c:IsA("Tool") then ok = BI2.dropTool(c); break end end end
+        showToast("Bỏ Rác Slot", ok and "Đã bỏ món đang cầm!" or "Chưa cầm món nào.", 1.8, ok and "ok" or "err")
+    end)
+    local bTrash = createInstance("TextButton", { BackgroundColor3 = State.accent, Font = Enum.Font.GothamBold, Text = "Dọn Đồ Rác", TextSize = 9, TextColor3 = Color3.fromRGB(16, 18, 24), AutoButtonColor = false, ZIndex = 24 }, tRow); createInstance("UICorner", { CornerRadius = UDim.new(0, 6) }, bTrash)
+    table.insert(ThemeListeners, function() bTrash.BackgroundColor3 = State.accent end)
+    bTrash.MouseButton1Click:Connect(function() showToast("Dọn Đồ Rác", "Đã xóa " .. tostring(BI2.cleanTrash(false)) .. " món rác.", 2.0, "ok") end)
+    local bCleanAll = createInstance("TextButton", { BackgroundColor3 = getBgInput(), Font = Enum.Font.GothamBold, Text = "Dọn Sạch Túi", TextSize = 9, TextColor3 = C.textMain, AutoButtonColor = false, ZIndex = 24 }, tRow); createInstance("UICorner", { CornerRadius = UDim.new(0, 6) }, bCleanAll)
+    table.insert(ThemeListeners, function() bCleanAll.BackgroundColor3 = getBgInput() end)
+    bCleanAll.MouseButton1Click:Connect(function() showToast("Dọn Sạch Túi", "Đã xóa " .. tostring(BI2.cleanTrash(true)) .. " món (giữ vũ khí).", 2.0, "ok") end)
+    W.toggle(tBody, "Auto Bỏ Rác Slot", "Tự dọn đồ ăn thường mỗi 2s (giữ đồ xịn & vũ khí)", State.autoDropTrash, function(on) State.autoDropTrash = on end, tCtrl)
+
+    local kBody, kCtrl = W.section(P, "Kill Aura Quái & Boss", true)
+    local _, _, kaDesc = W.toggle(kBody, "Kill Aura Quái & Boss", "Đánh quái + Pizza Boss/Brute trong tầm " .. tostring(State.killAuraRange) .. " studs", State.killAura, function(on)
+        State.killAura = on; showToast("Kill Aura", on and ("Đã bật! Tầm: " .. tostring(State.killAuraRange) .. " studs") or "Đã tắt Kill Aura.", 1.8, on and "ok" or nil)
+    end, kCtrl)
+    W.slider(kBody, "Tầm Đánh Kill Aura (10 - 65)", 10, 65, State.killAuraRange, " studs", function(v)
+        State.killAuraRange = v
+        if kaDesc then kaDesc.Text = "Đánh quái + Pizza Boss/Brute trong tầm " .. tostring(v) .. " studs" end
+    end, kCtrl)
+    W.toggle(kBody, "Đánh Toàn Map", "Bật = đánh cả quái xa | Tắt = theo thanh kéo", State.killAuraAllMap, function(on) State.killAuraAllMap = on end, kCtrl)
+
+    local sCard = W.card(P, 34, "Trạng thái Táo Vàng Người chơi")
+    UI.StatusLbl = createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -20, 1, 0), Position = UDim2.new(0, 10, 0, 0), Font = Enum.Font.Gotham, Text = "Táo vàng: 0  |  Người: 0", TextSize = 10, TextColor3 = C.textDim, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 23 }, sCard)
+end
+
+-- ===================== TAB 2: NANG CAO =====================
+do
+    local P = UI.AdvPage
+
+    -- #2 ESP / Highlight Quai & Boss
+    local espBody, espCtrl = W.section(P, "Hiển Thị Quái & Boss (ESP)", true)
+    local ESP_TAG = "NguyenHub_MobESP"
+    local function clearAllEsp()
+        for _, fn in ipairs({ "BadGuys", "BadGuysBoss", "BadGuysFront" }) do
+            local f = workspace:FindFirstChild(fn)
+            if f then for _, mob in ipairs(f:GetChildren()) do local old = mob:FindFirstChild(ESP_TAG); if old then pcall(function() old:Destroy() end) end end end
+        end
+        for _, bName in ipairs({ "BadGuyPizza", "BadGuyBrute" }) do
+            local b = workspace:FindFirstChild(bName); local old = b and b:FindFirstChild(ESP_TAG); if old then pcall(function() old:Destroy() end) end
+        end
+    end
+    local function applyEspToMob(mob, isBoss)
+        if not (mob and mob:IsA("Model")) then return end
+        if not mob:FindFirstChild(ESP_TAG) then
+            local h = Instance.new("Highlight"); h.Name = ESP_TAG; h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            h.FillTransparency = isBoss and 0.45 or 0.65; h.OutlineTransparency = 0
+            h.FillColor = isBoss and Color3.fromRGB(255, 196, 48) or Color3.fromRGB(255, 65, 78)
+            h.OutlineColor = isBoss and Color3.fromRGB(255, 240, 140) or Color3.fromRGB(255, 120, 120)
+            pcall(function() h.Parent = mob end)
+        end
+    end
+    W.toggle(espBody, "ESP / Highlight Quái & Boss", "Tô viền đỏ quái thường & vàng cho Boss xuyên tường", State.mobEsp, function(on)
+        State.mobEsp = on; if not on then clearAllEsp() end; showToast("ESP Quái", on and "Đã bật Highlight xuyên tường!" or "Đã tắt ESP.", 1.6, on and "ok" or nil)
+    end, espCtrl)
+    task.spawn(function()
+        while State.alive do
+            if State.mobEsp then
+                for _, fn in ipairs({ "BadGuys", "BadGuysBoss", "BadGuysFront" }) do
+                    local f = workspace:FindFirstChild(fn); if f then for _, mob in ipairs(f:GetChildren()) do applyEspToMob(mob, fn == "BadGuysBoss") end end
+                end
+                for _, bName in ipairs({ "BadGuyPizza", "BadGuyBrute" }) do local b = workspace:FindFirstChild(bName); if b then applyEspToMob(b, true) end end
+            end
+            task.wait(0.6)
+        end
+        clearAllEsp()
+    end)
+
+    -- #3 Vong tron hien thi tam danh Kill Aura
+    local rngBody, rngCtrl = W.section(P, "Vòng Tròn Tầm Đánh Kill Aura", true)
+    local auraPart = createInstance("Part", { Name = "NguyenHub_AuraRangeCircle", Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false, Shape = Enum.PartType.Cylinder, Material = Enum.Material.ForceField, Color = State.accent, Transparency = 1, Size = Vector3.new(0.25, State.killAuraRange * 2, State.killAuraRange * 2) }, workspace)
+    table.insert(ThemeListeners, function() if auraPart and auraPart.Parent then auraPart.Color = State.accent end end)
+    W.toggle(rngBody, "Hiện Vòng Tròn Tầm Đánh", "Co giãn theo thanh kéo Kill Aura (10 - 65 studs)", State.showAuraCircle, function(on)
+        State.showAuraCircle = on; if auraPart then auraPart.Transparency = (on and not State.killAuraAllMap) and 0.48 or 1 end
+    end, rngCtrl)
+    trackConn(RunService.RenderStepped:Connect(function()
+        if not (State.alive and auraPart and auraPart.Parent) then return end
+        if not (State.showAuraCircle and not State.killAuraAllMap) then auraPart.Transparency = 1; return end
+        local mr = LocalPlayer and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if mr then
+            local diam = State.killAuraRange * 2
+            auraPart.Size = Vector3.new(0.22, diam, diam)
+            auraPart.CFrame = CFrame.new(mr.Position.X, mr.Position.Y - 2.6, mr.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
+            auraPart.Transparency = 0.48
+        else auraPart.Transparency = 1 end
+    end))
+
+    -- #4 Teleport Nhanh Trong Can Cu
+    local tpBody, tpCtrl = W.section(P, "Teleport Nhanh Trong Căn Cứ", true)
+    local function teleportToCFrame(cf, label)
+        local char = LocalPlayer and LocalPlayer.Character; local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not (char and hrp and cf) then showToast("Teleport", "Chưa tìm thấy nhân vật.", 1.6, "err"); return false end
+        local ok = pcall(function() char:PivotTo(cf + Vector3.new(0, 3, 0)); hrp.AssemblyLinearVelocity = Vector3.zero end)
+        showToast("Teleport", ok and ("Đã dịch chuyển tới: " .. label) or "Lỗi dịch chuyển.", 1.6, ok and "ok" or "err")
+        return ok
+    end
+    local function findLandmarkCF(keywords)
+        local lowerKeys = {}; for _, k in ipairs(keywords) do table.insert(lowerKeys, string.lower(k)) end
+        for _, obj in ipairs(workspace:GetDescendants()) do
+            if obj:IsA("BasePart") or obj:IsA("Model") then
+                local nm = string.lower(obj.Name)
+                for _, k in ipairs(lowerKeys) do
+                    if string.find(nm, k, 1, true) then
+                        if obj:IsA("BasePart") then return obj.CFrame end
+                        local p = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+                        if p then return p.CFrame end
+                    end
+                end
+            end
+        end
+        return nil
+    end
+    W.scrollPickerBar(tpBody, "Đi Nhanh Khu Vực", {
+        { id = "gym", label = "Phòng Gym", keys = { "treadmill", "bench", "weight", "gym" } },
+        { id = "vending", label = "Khu Vending/Shop", keys = { "vending", "shop", "store", "cashier" } },
+        { id = "basement", label = "Tầng Hầm", keys = { "basement", "cellar", "bunker" } },
+        { id = "outside", label = "Bên Ngoài", keys = { "outside", "frontdoor", "porch", "bus" } },
+        { id = "kitchen", label = "Nhà Bếp", keys = { "kitchen", "fridge", "oven" } },
+        { id = "boss", label = "Khu Boss", keys = { "badguypizza", "badguybrute", "boss" } },
+    }, function(it)
+        local cf = findLandmarkCF(it.keys)
+        if cf then teleportToCFrame(cf, it.label) else showToast("Teleport", "Chưa tải khu vực " .. it.label .. ".", 1.8, "err") end
+    end, tpCtrl)
+
+    local saveCard = W.card(tpBody, 46, "Lưu vị trí quay lại Teleport CFrame", tpCtrl)
+    local btnSavePos = createInstance("TextButton", { Size = UDim2.new(0.49, -6, 0, 28), Position = UDim2.new(0, 8, 0.5, -14), BackgroundColor3 = State.accent, Font = Enum.Font.GothamBold, Text = "Lưu Vị Trí Hiện Tại", TextSize = 10, TextColor3 = Color3.fromRGB(16, 18, 24), AutoButtonColor = false, ZIndex = 24 }, saveCard)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 7) }, btnSavePos)
+    table.insert(ThemeListeners, function() btnSavePos.BackgroundColor3 = State.accent end)
+    local btnGoSaved = createInstance("TextButton", { Size = UDim2.new(0.49, -6, 0, 28), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), BackgroundColor3 = getBgInput(), Font = Enum.Font.GothamBold, Text = "Về Vị Trí Đã Lưu", TextSize = 10, TextColor3 = C.textMain, AutoButtonColor = false, ZIndex = 24 }, saveCard)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 7) }, btnGoSaved)
+    table.insert(ThemeListeners, function() btnGoSaved.BackgroundColor3 = getBgInput() end)
+    btnSavePos.MouseButton1Click:Connect(function()
+        local hrp = LocalPlayer and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if hrp then State.savedCFrame = hrp.CFrame; showToast("Teleport", "Đã lưu vị trí hiện tại!", 1.6, "ok") else showToast("Teleport", "Chưa tìm thấy nhân vật.", 1.6, "err") end
+    end)
+    btnGoSaved.MouseButton1Click:Connect(function()
+        if State.savedCFrame then teleportToCFrame(State.savedCFrame, "Vị trí đã lưu") else showToast("Teleport", "Bạn chưa bấm Lưu Vị Trí.", 1.6, "err") end
+    end)
+
+    -- Auto Hoi Mau Nhanh & Tao Vang (Khoa xung dot EquipTool + Nhan Tao Vang Nhanh)
+    local gaBody, gaCtrl = W.section(P, "Auto Hồi Máu Nhanh & Táo Vàng", true)
+    local healMutex = false
+
+    local function getFoodSafe(itemName, timeout)
+        local char = LocalPlayer and LocalPlayer.Character; local bp = LocalPlayer and LocalPlayer:FindFirstChildOfClass("Backpack")
+        local existing = (char and char:FindFirstChild(itemName)) or (bp and bp:FindFirstChild(itemName))
+        if existing and existing:IsA("Tool") then return existing end
+        local ev = BI2.getEvents()
+        if ev then
+            if itemName == "GoldenApple" or itemName == "RainbowPizzaBox" then
+                local vendEv = ev:FindFirstChild("Vending")
+                if vendEv and vendEv:IsA("RemoteEvent") then pcall(function() vendEv:FireServer(3, itemName, "Food", LocalPlayer.Name, 1) end) end
+            end
+            BI2.giveTool(itemName)
+        end
+        local t0 = os.clock(); local limit = timeout or 0.65
+        while os.clock() - t0 < limit do
+            char = LocalPlayer and LocalPlayer.Character; bp = LocalPlayer and LocalPlayer:FindFirstChildOfClass("Backpack")
+            local tool = (char and char:FindFirstChild(itemName)) or (bp and bp:FindFirstChild(itemName))
+            if tool and tool:IsA("Tool") then return tool end
+            task.wait(0.03)
+        end
+        return nil
+    end
+
+    local function consumeToolOnce(tool, fireHealNoobs)
+        local char = LocalPlayer and LocalPlayer.Character; local bp = LocalPlayer and LocalPlayer:FindFirstChildOfClass("Backpack"); local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not (tool and tool:IsA("Tool") and char and bp and hum and hum.Health > 0) then return false end
+        local prevTool = nil
+        for _, c in ipairs(char:GetChildren()) do if c:IsA("Tool") and c ~= tool then prevTool = c; break end end
+        local ok = false
+        pcall(function()
+            if tool.Parent ~= char then
+                hum:EquipTool(tool)
+                local t0 = os.clock()
+                while tool.Parent ~= char and os.clock() - t0 < 0.35 do task.wait(0.02) end
+            end
+            if tool.Parent == char then
+                task.wait(0.08)
+                if fireHealNoobs then
+                    local hEv = BI2.getEvents() and BI2.getEvents():FindFirstChild("HealTheNoobs")
+                    if hEv and hEv:IsA("RemoteEvent") then pcall(function() hEv:FireServer() end) end
+                end
+                tool:Activate(); ok = true; task.wait(0.32)
+            end
+        end)
+        if prevTool and prevTool.Parent == bp and hum.Health > 0 then pcall(function() hum:EquipTool(prevTool) end) end
+        return ok
+    end
+
+    local function runHealStep(mode)
+        if healMutex then return false end
+        healMutex = true; local done = false
+        pcall(function()
+            local ev = BI2.getEvents()
+            if mode == "golden" then
+                local apple = getFoodSafe("GoldenApple", 0.70)
+                if apple then done = consumeToolOnce(apple, true)
+                else
+                    local hEv = ev and ev:FindFirstChild("HealTheNoobs")
+                    if hEv and hEv:IsA("RemoteEvent") then pcall(function() hEv:FireServer() end); done = true end
+                end
+            else
+                local energyEv = ev and ev:FindFirstChild("Energy")
+                if energyEv and energyEv:IsA("RemoteEvent") then pcall(function() energyEv:FireServer(25, "RainbowPizza") end) end
+                local food = getFoodSafe("RainbowPizza", 0.45) or getFoodSafe("Cookie", 0.35)
+                if food then done = consumeToolOnce(food, false) end
+            end
+        end)
+        healMutex = false; return done
+    end
+
+    W.action(gaBody, "Nhận Táo Vàng Nhanh", "Lấy ngay GoldenApple vào túi (Vending + GiveTool)", "Lấy Táo", function()
+        task.spawn(function()
+            local tool = getFoodSafe("GoldenApple", 0.75)
+            showToast("Táo Vàng", tool and "Đã nhận Táo Vàng vào túi!" or "Đã gửi lệnh lấy Táo Vàng.", 1.6, tool and "ok" or nil)
+        end)
+    end, gaCtrl)
+
+    W.action(gaBody, "Hồi Máu Cả Server (1 Chạm)", "Lấy GoldenApple + ăn & kích HealTheNoobs", "Heal All", function()
+        task.spawn(function()
+            local ok = runHealStep("golden")
+            showToast("Heal All", ok and "Đã hồi máu Táo Vàng cho cả server!" or "Chưa kích được hồi máu.", 1.6, ok and "ok" or "err")
+        end)
+    end, gaCtrl)
+
+    W.toggle(gaBody, "Auto Táo Vàng Liên Tục", "Khóa xung đột tay cầm, tự lấy & ăn GoldenApple", State.autoGoldenApple, function(on)
+        State.autoGoldenApple = on; showToast("Auto Táo Vàng", on and "Đã bật hồi Táo Vàng liên tục!" or "Đã tắt.", 1.6, on and "ok" or nil)
+    end, gaCtrl)
+
+    W.toggle(gaBody, "Auto Hồi Máu Nhanh (+25)", "Gọi Energy + ăn RainbowPizza/Cookie đủ nhịp", State.autoHeal25, function(on)
+        State.autoHeal25 = on; showToast("Hồi Nhanh +25", on and "Đã bật hồi +25 liên tục!" or "Đã tắt.", 1.6, on and "ok" or nil)
+    end, gaCtrl)
+
+    task.spawn(function()
+        while State.alive do
+            if State.autoHeal25 and not healMutex then pcall(runHealStep, "plus25"); task.wait(0.45) else task.wait(0.20) end
+        end
+    end)
+    task.spawn(function()
+        while State.alive do
+            if State.autoGoldenApple and not healMutex then pcall(runHealStep, "golden"); task.wait(0.95) else task.wait(0.25) end
+        end
+    end)
+
+    trackConn(ScreenGui.Destroying:Connect(function()
+        State.mobEsp = false; State.showAuraCircle = false; State.savedCFrame = nil; State.autoHeal25 = false; State.autoGoldenApple = false
+        clearAllEsp(); pcall(function() if auraPart then auraPart:Destroy() end end)
+    end))
+end
+
+-- ===================== TAB 3: HO TRO =====================
+do
+    local P = UI.SupPage
+    local gBody, gCtrl = W.section(P, "Giao Diện & Màu Sắc", true)
+    local bCard = W.card(gBody, 36, "Tên thương hiệu", gCtrl)
+    local bRow = createInstance("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -16, 1, 0), Position = UDim2.new(0, 8, 0, 0), ZIndex = 23 }, bCard)
+    createInstance("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), VerticalAlignment = Enum.VerticalAlignment.Center }, bRow)
+    for _, nm in ipairs({ "Nguyên Hub", "NGUYÊN", "Vịt Xiêm Hub" }) do
+        local b = createInstance("TextButton", { Size = UDim2.new(0, 96, 0, 24), BackgroundColor3 = (State.brandName == nm) and State.accent or getBgInput(), Font = Enum.Font.GothamBold, Text = nm, TextSize = 9, TextColor3 = (State.brandName == nm) and Color3.fromRGB(16, 18, 24) or C.textMain, AutoButtonColor = false, ZIndex = 24 }, bRow)
+        createInstance("UICorner", { CornerRadius = UDim.new(0, 6) }, b)
+        table.insert(BrandListeners, function() b.BackgroundColor3 = (State.brandName == nm) and State.accent or getBgInput(); b.TextColor3 = (State.brandName == nm) and Color3.fromRGB(16, 18, 24) or C.textMain end)
+        b.MouseButton1Click:Connect(function() State.brandName = nm; for _, fn in ipairs(BrandListeners) do pcall(fn) end; scheduleSave() end)
+    end
+
+    local lCard = W.card(gBody, 36, "Logo", gCtrl)
+    local lRow = createInstance("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -16, 1, 0), Position = UDim2.new(0, 8, 0, 0), ZIndex = 23 }, lCard)
+    createInstance("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), VerticalAlignment = Enum.VerticalAlignment.Center }, lRow)
+    for _, lg in ipairs({ { id = "crown_n", label = "N Vương Miện" }, { id = "crown", label = "Vương Miện" }, { id = "realmadrid", label = "Real Madrid" } }) do
+        local b = createInstance("TextButton", { Size = UDim2.new(0, 96, 0, 24), BackgroundColor3 = (State.logoStyle == lg.id) and State.accent or getBgInput(), Font = Enum.Font.GothamBold, Text = lg.label, TextSize = 9, TextColor3 = (State.logoStyle == lg.id) and Color3.fromRGB(16, 18, 24) or C.textMain, AutoButtonColor = false, ZIndex = 24 }, lRow)
+        createInstance("UICorner", { CornerRadius = UDim.new(0, 6) }, b)
+        table.insert(LogoListeners, function() b.BackgroundColor3 = (State.logoStyle == lg.id) and State.accent or getBgInput(); b.TextColor3 = (State.logoStyle == lg.id) and Color3.fromRGB(16, 18, 24) or C.textMain end)
+        b.MouseButton1Click:Connect(function() State.logoStyle = lg.id; for _, fn in ipairs(LogoListeners) do pcall(fn) end; scheduleSave() end)
+    end
+
+    local pCard = W.card(gBody, 66, "Màu sắc Preset", gCtrl)
+    local pGrid = createInstance("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -16, 1, -10), Position = UDim2.new(0, 8, 0, 5), ZIndex = 23 }, pCard)
+    createInstance("UIGridLayout", { CellSize = UDim2.new(0.32, 0, 0, 24), CellPadding = UDim2.new(0.02, 0, 0, 6) }, pGrid)
+    for _, pr in ipairs({
+        { name = "Vàng Hoàng Gia", accent = Color3.fromRGB(245, 198, 65), bg = Color3.fromRGB(17, 21, 30) },
+        { name = "Băng Thanh",     accent = Color3.fromRGB(72, 202, 255), bg = Color3.fromRGB(14, 20, 30) },
+        { name = "Ngọc Lục Bảo",   accent = Color3.fromRGB(68, 218, 152), bg = Color3.fromRGB(14, 22, 22) },
+        { name = "Tím Hoàng Tộc",  accent = Color3.fromRGB(178, 128, 255), bg = Color3.fromRGB(19, 16, 30) },
+        { name = "Đỏ Ruby",        accent = Color3.fromRGB(238, 78, 96),  bg = Color3.fromRGB(24, 15, 19) },
+        { name = "Bạch Kim",       accent = Color3.fromRGB(224, 232, 245), bg = Color3.fromRGB(16, 18, 24) },
+    }) do
+        local b = createInstance("TextButton", { BackgroundColor3 = pr.accent, Font = Enum.Font.GothamBold, Text = pr.name, TextSize = 9, TextColor3 = Color3.fromRGB(14, 16, 22), AutoButtonColor = false, ZIndex = 24 }, pGrid)
+        createInstance("UICorner", { CornerRadius = UDim.new(0, 6) }, b)
+        b.MouseButton1Click:Connect(function() State.accent = pr.accent; State.bgBase = pr.bg; applyTheme() end)
+    end
+    W.toggle(gBody, "Độ Trong Kính (Trong Mờ)", "Tắt = Tiêu chuẩn | Bật = Trong mờ", State.glassMode == "clear", function(on) State.glassMode = on and "clear" or "standard"; applyTheme() end, gCtrl)
+
+    W.divider(P)
+    local aBody, aCtrl = W.section(P, "Treo Máy & Bảo Vệ (1-3)", false)
+    _, _, UI.AfkDesc = W.toggle(aBody, "1. Anti-AFK (Thường)", "Đã treo: 00:00:00 (0 lần chặn)", State.antiAfk, function(on) State.antiAfk = on; scheduleSave() end, aCtrl)
+    trackConn(LocalPlayer.Idled:Connect(function()
+        if not (State.alive and State.antiAfk) then return end
+        State.antiAfkCount += 1
+        pcall(function() if VirtualUser then VirtualUser:CaptureController(); VirtualUser:ClickButton2(Vector2.new(0, 0)) end end)
+    end))
+
+    local bOv = createInstance("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.new(0, 0, 0), Visible = false, ZIndex = 100, Active = true }, ScreenGui)
+    local bPn = createInstance("Frame", { Size = UDim2.new(0, 260, 0, 145), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundColor3 = State.bgBase, BackgroundTransparency = 0.12, ZIndex = 101 }, bOv)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 12) }, bPn); createInstance("UIStroke", { Color = State.accent, Thickness = 1.2 }, bPn)
+    UI.BlackInfo = createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -20, 0, 56), Position = UDim2.new(0, 10, 0, 18), Font = Enum.Font.GothamBold, Text = State.brandName .. "\nĐang Treo Máy Đen...", TextSize = 12, TextColor3 = C.textMain, ZIndex = 102 }, bPn)
+    local bOff = createInstance("TextButton", { Size = UDim2.new(0, 160, 0, 32), AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -16), BackgroundColor3 = State.accent, Font = Enum.Font.GothamBold, Text = "Tắt Treo Máy Đen", TextSize = 11, TextColor3 = Color3.fromRGB(16, 18, 24), ZIndex = 102 }, bPn)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 8) }, bOff)
+    local setBS
+    local function setBlack(on) State.blackScreen = on; bOv.Visible = on; pcall(function() RunService:Set3dRenderingEnabled(not on) end); if setBS then setBS(on) end end
+    bOff.MouseButton1Click:Connect(function() setBlack(false) end)
+    _, setBS = W.toggle(aBody, "2. Màn Treo Máy Đen", "Tiết kiệm pin khi AFK", State.blackScreen, setBlack, aCtrl)
+    W.toggle(aBody, "3. Anti Mua Đồ = Robux", "Chặn click nhầm nút mua Robux", State.antiRobux, function(on) State.antiRobux = on; scheduleSave() end, aCtrl)
+
+    W.divider(P)
+    local svBody, svCtrl = W.section(P, "Server & Kết Nối (4-7)", false)
+    local hopping = false
+    local function hop(ord)
+        if hopping then return end; hopping = true
+        task.spawn(function()
+            pcall(function()
+                local res = HttpService:JSONDecode(game:HttpGet(string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100", game.PlaceId, ord)))
+                for _, s in ipairs(res.data or {}) do
+                    if s.id ~= game.JobId and s.playing < s.maxPlayers then
+                        showToast("Đang vào server", string.format("%d/%d người", s.playing, s.maxPlayers), 2.5, "ok")
+                        task.wait(0.3); TeleportService:TeleportToPlaceInstance(game.PlaceId, s.id, LocalPlayer); break
+                    end
+                end
+            end)
+            hopping = false
+        end)
+    end
+    W.action(svBody, "4. Hop Server Mới", string.format("Hiện tại: %d/%d người", #Players:GetPlayers(), Players.MaxPlayers), "Hop Mới", function() hop("Desc") end, svCtrl)
+    W.action(svBody, "5. Hop Server Ít Người", "Ưu tiên server ít người nhất còn chỗ", "Hop Ít", function() hop("Asc") end, svCtrl)
+    W.toggle(svBody, "6. Auto Hop", "Tự đổi server mỗi ~12 giây", State.autoHop, function(on) State.autoHop = on end, svCtrl)
+    task.spawn(function() while State.alive do task.wait(12); if State.autoHop and not hopping then hop("Desc") end end end)
+    local mKick = false
+    W.toggle(svBody, "7. Auto Rejoin", "Tự vào lại nếu mất kết nối", State.autoRejoin, function(on) State.autoRejoin = on; scheduleSave() end, svCtrl)
+    pcall(function() trackConn(GuiService.ErrorMessageChanged:Connect(function(m) if State.alive and State.autoRejoin and not mKick and tostring(m) ~= "" then task.delay(4, function() if State.alive and State.autoRejoin and not mKick then pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end) end end) end end)) end)
+
+    W.divider(P)
+    local oBody, oCtrl = W.section(P, "Tối Ưu & Tiện Ích (8-13)", false)
+    local function isBgm(o) if not o:IsA("Sound") then return false end; local n = toLowerVN(o.Name); return o.Looped or o.TimeLength >= 15 or n:find("music") or n:find("bgm") or n:find("nhac") or n:find("theme") end
+    W.toggle(oBody, "8. Tắt Nhạc Nền", "Tự tắt BGM trong SoundService & Workspace", State.muteBgm, function(on)
+        State.muteBgm = on
+        for _, c in ipairs(bgmConns) do pcall(function() c:Disconnect() end) end; bgmConns = {}
+        if on then
+            for _, r in ipairs({ SoundService, workspace }) do
+                for _, d in ipairs(r:GetDescendants()) do if isBgm(d) then if OriginalVolumes[d] == nil then OriginalVolumes[d] = d.Volume end pcall(function() d.Volume = 0 end) end end
+                table.insert(bgmConns, r.DescendantAdded:Connect(function(d) if State.muteBgm and isBgm(d) then if OriginalVolumes[d] == nil then OriginalVolumes[d] = d.Volume end pcall(function() d.Volume = 0 end) end end))
+            end
+        else
+            for s, v in pairs(OriginalVolumes) do pcall(function() s.Volume = v end) end
+        end
+    end, oCtrl)
+    W.action(oBody, "9. Tối Ưu FPS", "Giảm hiệu ứng nặng & bóng đổ", "Tối Ưu", function()
+        task.spawn(function()
+            pcall(function() Lighting.GlobalShadows = false; Lighting.FogEnd = 9e9 end)
+            local n = 0
+            for _, d in ipairs(workspace:GetDescendants()) do
+                if d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Smoke") or d:IsA("Fire") or d:IsA("Sparkles") or d:IsA("Beam") then pcall(function() d.Enabled = false end)
+                elseif d:IsA("BasePart") then pcall(function() d.Material = Enum.Material.SmoothPlastic; d.Reflectance = 0 end) end
+                n += 1; if n % 150 == 0 then task.wait() end
+            end
+            showToast("Tối Ưu FPS", "Đã giảm hiệu ứng!", 2.0, "ok")
+        end)
+    end, oCtrl)
+    local eCard = W.card(oBody, 56, "Auto Nhập Script", oCtrl)
+    local eBox = createInstance("TextBox", { Size = UDim2.new(1, -16, 0, 26), Position = UDim2.new(0, 8, 0, 22), BackgroundColor3 = getBgInput(), Font = Enum.Font.Gotham, PlaceholderText = "Dán script tự chạy khi teleport...", PlaceholderColor3 = C.textDim, Text = State.autoExecCode, TextSize = 9, TextColor3 = C.textMain, ClearTextOnFocus = false, ZIndex = 23 }, eCard)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 6) }, eBox)
+    createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -16, 0, 14), Position = UDim2.new(0, 8, 0, 5), Font = Enum.Font.GothamBold, Text = "10. Auto Nhập Script", TextSize = 10, TextColor3 = C.textMain, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 23 }, eCard)
+    eBox.FocusLost:Connect(function() State.autoExecCode = eBox.Text; scheduleSave(); pcall(function() local q = queue_on_teleport or queueonteleport; if q and State.autoExecCode ~= "" then q(State.autoExecCode) end end) end)
+
+    local kCard = W.card(oBody, 56, "Out Khẩn Cấp", oCtrl)
+    local kBox = createInstance("TextBox", { Size = UDim2.new(1, -96, 0, 24), Position = UDim2.new(0, 8, 0, 24), BackgroundColor3 = getBgInput(), Font = Enum.Font.Gotham, PlaceholderText = "Nhập lý do bị kick...", PlaceholderColor3 = C.textDim, Text = "", TextSize = 9, TextColor3 = C.textMain, ClearTextOnFocus = false, ZIndex = 23 }, kCard)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 6) }, kBox)
+    createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -96, 0, 14), Position = UDim2.new(0, 8, 0, 6), Font = Enum.Font.GothamBold, Text = "11. Out Khẩn Cấp", TextSize = 10, TextColor3 = C.textMain, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 23 }, kCard)
+    local kBtn = createInstance("TextButton", { Size = UDim2.new(0, 76, 0, 26), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), BackgroundColor3 = C.off, Font = Enum.Font.GothamBold, Text = "Out Ngay", TextSize = 10, TextColor3 = C.white, ZIndex = 24 }, kCard)
+    createInstance("UICorner", { CornerRadius = UDim.new(0, 7) }, kBtn)
+    kBtn.MouseButton1Click:Connect(function() mKick = true; State.autoRejoin = false; pcall(function() LocalPlayer:Kick(kBox.Text ~= "" and kBox.Text or (State.brandName .. ": Thoát khẩn cấp")) end); task.wait(0.3); pcall(function() game:Shutdown() end) end)
+
+    W.action(oBody, "12. Lưu Cấu Hình Tự Động", "Tự lưu sau 0.8s | Bấm để Reset mặc định", "Reset", function()
+        State.brandName = "Nguyên Hub"; State.logoStyle = "crown_n"; State.accent = Color3.fromRGB(245, 198, 65); State.bgBase = Color3.fromRGB(17, 21, 30); State.glassMode = "standard"
+        applyTheme(); applyLayout("horizontal")
+        for _, fn in ipairs(BrandListeners) do pcall(fn) end; for _, fn in ipairs(LogoListeners) do pcall(fn) end
+    end, oCtrl)
+
+    UI.PerfHud = createInstance("Frame", { Size = UDim2.new(0, 118, 0, 24), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 10), BackgroundColor3 = State.bgBase, BackgroundTransparency = 0.22, Visible = State.showPerfHud, ZIndex = 30 }, ScreenGui)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, UI.PerfHud)
+    local hs = createInstance("UIStroke", { Color = State.accent, Thickness = 1, Transparency = 0.35 }, UI.PerfHud)
+    UI.HudLbl = createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, 0), Font = Enum.Font.GothamBold, Text = "FPS: 60 | Pin: --%", TextSize = 9, TextColor3 = C.textMain, ZIndex = 31 }, UI.PerfHud)
+    table.insert(ThemeListeners, function() UI.PerfHud.BackgroundColor3 = State.bgBase; hs.Color = State.accent end)
+    _, _, UI.PerfDesc = W.toggle(oBody, "13. Hiển Thị FPS & % Pin", "FPS: -- | Pin: --%", State.showPerfHud, function(on) State.showPerfHud = on; UI.PerfHud.Visible = on; scheduleSave() end, oCtrl)
+end
+
+-- ===================== THANH PILL & OPEN/CLOSE =====================
+local setMenuVisible
+do
+    local pOut = createInstance("Frame", { Size = UDim2.new(0, 200, 0, 56), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 4), BackgroundColor3 = State.accent, BackgroundTransparency = 0.91, BorderSizePixel = 0, Visible = false, ZIndex = 23, Active = false }, ScreenGui)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, pOut)
+    local pIn = createInstance("Frame", { Size = UDim2.new(0, 194, 0, 50), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 7), BackgroundColor3 = State.accent, BackgroundTransparency = 0.80, BorderSizePixel = 0, Visible = false, ZIndex = 24, Active = false }, ScreenGui)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, pIn)
+    trackTween(TweenService:Create(pIn, TweenInfo.new(1.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.89 })):Play()
+
+    local pill = createInstance("Frame", { Name = "FloatingTogglePill", Size = UDim2.new(0, 188, 0, 44), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 10), BackgroundColor3 = C.dark:Lerp(State.bgBase, 0.45), BackgroundTransparency = 0.10, BorderSizePixel = 0, Visible = false, ZIndex = 25, Active = false }, ScreenGui)
+    createInstance("UICorner", { CornerRadius = UDim.new(1, 0) }, pill)
+    local pStroke = createInstance("UIStroke", { Color = State.accent, Thickness = 1.6, Transparency = 0.05 }, pill)
+    local pGrad = createInstance("UIGradient", { Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, State.accent), ColorSequenceKeypoint.new(0.5, C.white), ColorSequenceKeypoint.new(1, State.accent) }), Rotation = 0 }, pStroke)
+    trackTween(TweenService:Create(pGrad, TweenInfo.new(3.2, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 })):Play()
+
+    local dh = createInstance("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0, 16, 0, 16), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0), ZIndex = 26, Active = false }, pill)
+    local dh1 = createInstance("Frame", { Size = UDim2.new(0, 12, 0, 2), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundColor3 = getAccentSoft(), BackgroundTransparency = 0.22, BorderSizePixel = 0, ZIndex = 26, Active = false }, dh)
+    local dh2 = createInstance("Frame", { Size = UDim2.new(0, 2, 0, 12), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundColor3 = getAccentSoft(), BackgroundTransparency = 0.22, BorderSizePixel = 0, ZIndex = 26, Active = false }, dh)
+    local sep = createInstance("Frame", { Size = UDim2.new(0, 1, 0, 22), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 30, 0.5, 0), BackgroundColor3 = State.accent, BackgroundTransparency = 0.60, BorderSizePixel = 0, ZIndex = 26, Active = false }, pill)
+    local pl = createInstance("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0, 28, 0, 28), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 36, 0.5, 0), ZIndex = 26, Active = false }, pill)
+    createLogoBadge(pl, 28, 26)
+    local pt = createLuxuryGlowLabel(pill, State.brandName, 12, 100, 16, 25)
+    pt.Position = UDim2.new(0, 70, 0, 7)
+    local pSub = createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(0, 100, 0, 12), Position = UDim2.new(0, 70, 0, 23), Font = Enum.Font.GothamBold, Text = State.authorText, TextSize = 9, TextColor3 = State.accent:Lerp(C.white, 0.22), TextStrokeColor3 = State.accent, TextStrokeTransparency = 0.70, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 27, Active = false }, pill)
+    local cue = createInstance("Frame", { Size = UDim2.new(0, 8, 0, 8), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -13, 0.5, 0), Rotation = 45, BackgroundColor3 = getAccentSoft(), BorderSizePixel = 0, ZIndex = 27, Active = false }, pill)
+    local hit = createInstance("TextButton", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 28, Active = true }, pill)
+
+    UI.Pill = pill
+
+    table.insert(ThemeListeners, function()
+        pOut.BackgroundColor3 = State.accent; pIn.BackgroundColor3 = State.accent; pill.BackgroundColor3 = C.dark:Lerp(State.bgBase, 0.45)
+        pStroke.Color = State.accent; dh1.BackgroundColor3 = getAccentSoft(); dh2.BackgroundColor3 = getAccentSoft(); sep.BackgroundColor3 = State.accent
+        pSub.TextColor3 = State.accent:Lerp(C.white, 0.22); pSub.TextStrokeColor3 = State.accent; cue.BackgroundColor3 = getAccentSoft()
+        pGrad.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, State.accent), ColorSequenceKeypoint.new(0.5, C.white), ColorSequenceKeypoint.new(1, State.accent) })
+    end)
+
+    local animToken, openTw = 0, nil
+    local function syncPos()
+        pIn.Position = UDim2.new(pill.Position.X.Scale, pill.Position.X.Offset, pill.Position.Y.Scale, pill.Position.Y.Offset - 3)
+        pOut.Position = UDim2.new(pill.Position.X.Scale, pill.Position.X.Offset, pill.Position.Y.Scale, pill.Position.Y.Offset - 6)
+    end
+    setMenuVisible = function(show)
+        animToken += 1; local tok = animToken
+        if openTw then pcall(function() openTw:Cancel() end) end
+        if show then
+            pill.Visible = false; pIn.Visible = false; pOut.Visible = false
+            UI.MainFrame.Visible = true; UI.MainFrame.Active = true; UI.MainShadow.Visible = true
+            UI.MainFrame.BackgroundTransparency = getGlassTrans(); UI.MainScale.Scale = 0.90
+            openTw = TweenService:Create(UI.MainScale, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }); openTw:Play()
+        else
+            UI.MainFrame.Active = false
+            openTw = TweenService:Create(UI.MainScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.In), { Scale = 0.86 }); openTw:Play()
+            task.delay(0.19, function()
+                if tok ~= animToken or not State.alive then return end
+                UI.MainFrame.Visible = false; UI.MainShadow.Visible = false; syncPos(); pill.BackgroundTransparency = 0.10
+                pill.Visible = true; pIn.Visible = true; pOut.Visible = true; State.lastPillTouch = os.clock()
+            end)
+        end
+    end
+    UI.BtnMin.MouseButton1Click:Connect(function() setMenuVisible(false) end)
+    UI.BtnClose.MouseButton1Click:Connect(function() ScreenGui:Destroy() end)
+
+    local dragging, dStart, pStart, lastTap = false, nil, nil, 0
+    trackConn(hit.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then dragging = true; dStart = inp.Position; pStart = pill.Position; State.lastPillTouch = os.clock(); pill.BackgroundTransparency = 0.08 end
+    end))
+    trackConn(UserInputService.InputChanged:Connect(function(inp)
+        if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+            local d = inp.Position - dStart; local vp = getViewport()
+            pill.Position = UDim2.new(0, math.clamp(pStart.X.Offset + vp.X * pStart.X.Scale + d.X, 96, vp.X - 96), 0, math.clamp(pStart.Y.Offset + vp.Y * pStart.Y.Scale + d.Y, 6, vp.Y - 50)); syncPos()
+        end
+    end))
+    trackConn(UserInputService.InputEnded:Connect(function(inp)
+        if dragging and (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) then
+            dragging = false; State.lastPillTouch = os.clock()
+            if (inp.Position - dStart).Magnitude <= 10 and (os.clock() - lastTap) > 0.15 then lastTap = os.clock(); setMenuVisible(true) end
+        end
+    end))
+end
+
+-- ===================== LOOPS & HEARTBEAT =====================
+task.spawn(function() while State.alive do if State.autoDropTrash then BI2.cleanTrash(false) end; task.wait(2.0) end end)
+
+task.spawn(function()
+    local function tryHit(hitEv, mr, mob)
+        if not (mob and mob:IsA("Model")) then return end
+        local r = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChild("Head") or mob.PrimaryPart
+        if r and (State.killAuraAllMap or (r.Position - mr.Position).Magnitude <= State.killAuraRange) then pcall(function() hitEv:FireServer(mob, 10) end) end
+    end
+    while State.alive do
+        if State.killAura then
+            local hitEv = BI2.getEvents() and BI2.getEvents():FindFirstChild("HitBadguy")
+            local mr = LocalPlayer and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if hitEv and hitEv:IsA("RemoteEvent") and mr then
+                for _, fn in ipairs({ "BadGuys", "BadGuysBoss", "BadGuysFront" }) do
+                    local f = workspace:FindFirstChild(fn)
+                    if f then for _, mob in ipairs(f:GetChildren()) do if not State.killAura then break end; tryHit(hitEv, mr, mob) end end
+                end
+                for _, bName in ipairs({ "BadGuyPizza", "BadGuyBrute" }) do if not State.killAura then break end; tryHit(hitEv, mr, workspace:FindFirstChild(bName)) end
+            end
+            task.wait(0.12)
+        else task.wait(0.25) end
+    end
+end)
+
+do
+    local fCount, fTick, curFps = 0, os.clock(), 60
+    trackConn(RunService.Heartbeat:Connect(function()
+        if not State.alive then return end; fCount += 1; local now = os.clock()
+        if now - fTick >= 0.5 then
+            curFps = math.floor(fCount / (now - fTick) + 0.5); fCount = 0; fTick = now
+            local ht = string.format("FPS: %d | Pin: --%%", curFps)
+            if UI.HudLbl then UI.HudLbl.Text = ht end; if UI.PerfDesc then UI.PerfDesc.Text = ht end
+            if UI.StatusLbl then UI.StatusLbl.Text = string.format("Táo vàng: %d  |  Người trong server: %d", BI2.countTool("GoldenApple"), #Players:GetPlayers()) end
+            if UI.Pill and UI.Pill.Visible and (now - State.lastPillTouch) > 4.0 then UI.Pill.BackgroundTransparency = 0.28 end
+        end
+    end))
+    task.spawn(function()
+        while State.alive do
+            task.wait(1)
+            if State.antiAfk then
+                State.afkSeconds += 1
+                local hh, mm, ss = math.floor(State.afkSeconds / 3600), math.floor((State.afkSeconds % 3600) / 60), State.afkSeconds % 60
+                if UI.AfkDesc then UI.AfkDesc.Text = string.format("Đã treo: %02d:%02d:%02d (%d lần chặn)", hh, mm, ss, State.antiAfkCount) end
+            end
+            if State.blackScreen and UI.BlackInfo then UI.BlackInfo.Text = string.format("%s\nĐang Treo Máy Đen | FPS: %d", State.brandName, curFps) end
+        end
+    end)
+end
+
+-- ===================== KEY SYSTEM =====================
+do
+    local function openHub(msg) setTab("func"); setMenuVisible(true); showToast(State.brandName .. " Loaded", msg or "Chạm thanh pill để mở/đóng menu.", 3.0, "ok") end
+    local isWL = KEY_WHITELIST[string.lower(LocalPlayer.Name)] == true
+    local hasKey = false
+    pcall(function() if readfile and isfile and isfile(KEY_CACHE_PATH) and readfile(KEY_CACHE_PATH) == REQUIRED_KEY then hasKey = true end end)
+    if isWL then openHub("Đã xác thực (Miễn Key).")
+    elseif hasKey then openHub("Đã xác thực Key đã lưu.")
+    else
+        local kf = createInstance("Frame", { Size = UDim2.new(0, 310, 0, 195), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundColor3 = State.bgBase, BackgroundTransparency = 0.08, ZIndex = 45 }, ScreenGui)
+        createInstance("UICorner", { CornerRadius = UDim.new(0, 12) }, kf); createInstance("UIStroke", { Color = State.accent, Thickness = 1.4 }, kf)
+        local kl = createInstance("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0, 32, 0, 32), Position = UDim2.new(0, 14, 0, 14), ZIndex = 46 }, kf); createLogoBadge(kl, 32, 46)
+        local kt = createLuxuryGlowLabel(kf, State.brandName, 16, 180, 22, 46); kt.Position = UDim2.new(0, 54, 0, 16)
+        createInstance("TextButton", { Size = UDim2.new(0, 26, 0, 26), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 10), BackgroundTransparency = 1, Text = "x", Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = C.textDim, ZIndex = 47 }, kf).MouseButton1Click:Connect(function() ScreenGui:Destroy() end)
+        local kb = createInstance("TextBox", { Size = UDim2.new(1, -28, 0, 34), Position = UDim2.new(0, 14, 0, 70), BackgroundColor3 = getBgInput(), Font = Enum.Font.Gotham, PlaceholderText = "Nhập key...", PlaceholderColor3 = C.textDim, Text = "", TextSize = 12, TextColor3 = C.textMain, ClearTextOnFocus = false, ZIndex = 46 }, kf); createInstance("UICorner", { CornerRadius = UDim.new(0, 8) }, kb)
+        local ke = createInstance("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -28, 0, 16), Position = UDim2.new(0, 14, 0, 108), Font = Enum.Font.GothamBold, Text = "", TextSize = 10, TextColor3 = C.off, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 46 }, kf)
+        local kc = createInstance("TextButton", { Size = UDim2.new(0.62, -14, 0, 34), Position = UDim2.new(0, 14, 0, 138), BackgroundColor3 = State.accent, Font = Enum.Font.GothamBold, Text = "Xác Nhận", TextSize = 12, TextColor3 = Color3.fromRGB(16, 18, 24), ZIndex = 46 }, kf); createInstance("UICorner", { CornerRadius = UDim.new(0, 8) }, kc)
+        local kp = createInstance("TextButton", { Size = UDim2.new(0.38, -20, 0, 34), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 138), BackgroundColor3 = getBgCard(), Font = Enum.Font.GothamBold, Text = "Dán", TextSize = 12, TextColor3 = C.textMain, ZIndex = 46 }, kf); createInstance("UICorner", { CornerRadius = UDim.new(0, 8) }, kp)
+        kp.MouseButton1Click:Connect(function() pcall(function() if getclipboard then kb.Text = tostring(getclipboard()) end end) end)
+        kc.MouseButton1Click:Connect(function()
+            if string.lower((kb.Text:gsub("%s+", ""))) == string.lower(REQUIRED_KEY) then
+                pcall(function() if isfolder and not isfolder(CONFIG_DIR) and makefolder then makefolder(CONFIG_DIR) end; if writefile then writefile(KEY_CACHE_PATH, REQUIRED_KEY) end end)
+                kf:Destroy(); openHub("Xác thực Key thành công!")
+            else
+                ke.Text = "Key không đúng!"; local bp = kf.Position
+                for _, dx in ipairs({ -8, 8, -5, 5, 0 }) do kf.Position = UDim2.new(bp.X.Scale, bp.X.Offset + dx, bp.Y.Scale, bp.Y.Offset); task.wait(0.035) end
+            end
+        end)
+    end
+end
+
+-- ===================== CLEANUP =====================
+ScreenGui.Destroying:Connect(function()
+    State.alive = false; State.antiAfk = false; State.autoHop = false; State.killAura = false; State.autoDropTrash = false
+    State.muteBgm = false; State.blackScreen = false; State.autoRejoin = false; State.showPerfHud = false
+    State.mobEsp = false; State.showAuraCircle = false; State.autoHeal25 = false; State.autoGoldenApple = false
+    for _, tw in ipairs(LoopTweens) do pcall(function() tw:Cancel() end) end
+    for _, c in ipairs(Conns) do pcall(function() c:Disconnect() end) end
+    for _, c in ipairs(bgmConns) do pcall(function() c:Disconnect() end) end
+    for s, v in pairs(OriginalVolumes) do pcall(function() s.Volume = v end) end
+    pcall(function() RunService:Set3dRenderingEnabled(true) end)
+end)
